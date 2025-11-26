@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36518.9 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LibraryOFBabel", "LibraryOFBabel.csproj", "{F67E4A2B-2CE1-AAB7-6FC2-82703DE65656}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F67E4A2B-2CE1-AAB7-6FC2-82703DE65656}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F67E4A2B-2CE1-AAB7-6FC2-82703DE65656}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F67E4A2B-2CE1-AAB7-6FC2-82703DE65656}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F67E4A2B-2CE1-AAB7-6FC2-82703DE65656}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {74A53351-80FE-4050-BD28-012934F3113E}
+	EndGlobalSection
+EndGlobal

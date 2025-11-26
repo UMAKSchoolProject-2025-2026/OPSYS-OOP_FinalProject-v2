@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using LibraryOFBabel.Simulation.Algorithms;
 
 namespace LibraryOFBabel.Simulation
 {
@@ -31,6 +32,39 @@ namespace LibraryOFBabel.Simulation
 
         internal List<int> pendingRequests = new();
         internal List<double> layerRotationOffsets = new(); // Added for per-layer rotations
+
+        // Reusable buffer for algorithms to copy pending requests into and operate on without allocations.
+        // This buffer is internal and intended for single-threaded use (the SimulationEngine is not thread-safe).
+        internal int[] reusableRequestBuffer = Array.Empty<int>();
+        internal int reusableRequestCount = 0;
+
+        // Indicates the algorithm chose a target via a wrap/jump (C-LOOK / C-SCAN behavior).
+        // When true, the SimulationEngine should treat the head movement as an instantaneous wrap (no seek cost)
+        // and preserve the motion direction as appropriate for circular algorithms.
+        internal bool LastOperationWasWrap = false;
+
+        internal void EnsureReusableRequestBufferCapacity(int capacity)
+        {
+            if (reusableRequestBuffer.Length >= capacity) return;
+            int newSize = Math.Max(capacity, Math.Max(4, reusableRequestBuffer.Length * 2));
+            reusableRequestBuffer = new int[newSize];
+        }
+
+        // Copies the current pending requests into the reusable buffer and returns the count copied.
+        internal int FillReusableRequestBuffer()
+        {
+            int c = pendingRequests.Count;
+            if (c == 0)
+            {
+                reusableRequestCount = 0;
+                return 0;
+            }
+
+            EnsureReusableRequestBufferCapacity(c);
+            for (int i = 0; i < c; i++) reusableRequestBuffer[i] = pendingRequests[i];
+            reusableRequestCount = c;
+            return c;
+        }
     }
 
     public sealed class SimulationEngine : IDisposable
@@ -38,6 +72,8 @@ namespace LibraryOFBabel.Simulation
         private readonly SimulationState state;
         private readonly SimulationStats stats = new();
         private bool disposed;
+
+        private IDiskSchedulingAlgorithm strategy;
 
         public event EventHandler<SimulationState>? StateChanged;
         public event EventHandler<SimulationStats>? StatisticsChanged;
@@ -52,11 +88,13 @@ namespace LibraryOFBabel.Simulation
                 Direction = +1,
                 Algorithm = initialAlgorithm
             };
+
+            strategy = new SchedulingStrategy(state.Algorithm);
         }
 
         public SimulationState CurrentState => state;
         public SimulationStats CurrentStats => stats;
-        public int? NextRequest => state.pendingRequests.Any() ? ChooseNextRequest() : null;
+        public int? NextRequest => state.pendingRequests.Any() ? strategy.ChooseNextRequest(state) : null;
 
         // Enqueue a single request (will be ignored if out-of-range)
         public void EnqueueRequest(int position)
@@ -89,15 +127,25 @@ namespace LibraryOFBabel.Simulation
 
             int disk = Math.Max(1, state.DiskSize);
 
-            int target = ChooseNextRequest();
+            // Allow algorithms to set LastOperationWasWrap on the state to indicate a wrap/jump occurred
+            state.LastOperationWasWrap = false;
+
+            int target = strategy.ChooseNextRequest(state);
+
+            bool wrapped = state.LastOperationWasWrap;
+
             // Move head directly to target (single-step behavior per user request)
-            var distance = Math.Abs(state.HeadPosition - target);
+            var distance = wrapped ? 0 : Math.Abs(state.HeadPosition - target);
             stats.TotalSeekDistance += distance;
 
             // capture previous head for correct direction
             int prev = state.HeadPosition;
             state.HeadPosition = target;
-            if (distance > 0) state.Direction = (target > prev) ? +1 : -1;
+
+            if (!wrapped && distance > 0)
+            {
+                state.Direction = (target > prev) ? +1 : -1;
+            }
 
             // Special-case: for SCAN, if we reached a physical edge, flip direction now so subsequent NextRequest reflects reversal
             if (state.Algorithm == SchedulingAlgorithm.SCAN)
@@ -120,149 +168,11 @@ namespace LibraryOFBabel.Simulation
                 RaiseStatisticsChanged();
             }
 
+            // Clear wrap flag for next step
+            state.LastOperationWasWrap = false;
+
             RaiseStateChanged();
             return removed;
-        }
-
-        private int ChooseNextRequest()
-        {
-            return state.Algorithm switch
-            {
-                SchedulingAlgorithm.FCFS => state.pendingRequests.First(),
-                SchedulingAlgorithm.SSTF => state.pendingRequests.OrderBy(r => Math.Abs(r - state.HeadPosition)).First(),
-                SchedulingAlgorithm.SCAN => ChooseScanNext(wrap: false),
-                SchedulingAlgorithm.CSCAN => ChooseScanNext(wrap: true),
-                SchedulingAlgorithm.LOOK => ChooseLookNext(wrap: false),
-                SchedulingAlgorithm.CLOOK => ChooseLookNext(wrap: true),
-                _ => state.pendingRequests.First()
-            };
-        }
-
-        private int ChooseScanNext(bool wrap)
-        {
-            // SCAN/C-SCAN: force travel to disk edge before reversing/wrapping
-            var pending = state.pendingRequests;
-            if (!pending.Any()) throw new InvalidOperationException("No pending requests");
-
-            int head = state.HeadPosition;
-            int dir = state.Direction >= 0 ? 1 : -1;
-            int disk = Math.Max(1, state.DiskSize);
-
-            if (dir >= 0)
-            {
-                // requests at or ahead of head ascending
-                var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
-                var behind = pending.Where(r => r < head).OrderByDescending(r => r).ToList();
-
-                if (ahead.Any()) return ahead.First();
-
-                // no requests ahead
-                if (head != disk - 1)
-                {
-                    // need to travel to the end first
-                    return disk - 1;
-                }
-
-                // already at end
-                if (wrap)
-                {
-                    // circular: wrap to smallest pending
-                    return pending.OrderBy(r => r).First();
-                }
-
-                // non-circular: reverse direction and pick the farthest behind
-                if (behind.Any())
-                {
-                    return behind.First();
-                }
-
-                // fallback
-                return pending.OrderBy(r => r).First();
-            }
-            else
-            {
-                // dir < 0: service <= head descending
-                var behind = pending.Where(r => r <= head).OrderByDescending(r => r).ToList();
-                var ahead = pending.Where(r => r > head).OrderBy(r => r).ToList();
-
-                if (behind.Any()) return behind.First();
-
-                // no requests behind
-                if (head != 0)
-                {
-                    // travel to start first
-                    return 0;
-                }
-
-                // already at start
-                if (wrap)
-                {
-                    // circular: wrap to largest pending
-                    return pending.OrderByDescending(r => r).First();
-                }
-
-                // non-circular: reverse direction and pick the smallest ahead
-                if (ahead.Any())
-                {
-                    return ahead.First();
-                }
-
-                // fallback
-                return pending.OrderByDescending(r => r).First();
-            }
-        }
-
-        private int ChooseLookNext(bool wrap)
-        {
-            // LOOK/C-LOOK: do not travel to disk edge; behave like classic LOOK
-            var pending = state.pendingRequests;
-            if (!pending.Any()) throw new InvalidOperationException("No pending requests");
-
-            int head = state.HeadPosition;
-            int dir = state.Direction >= 0 ? 1 : -1;
-
-            if (dir >= 0)
-            {
-                var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
-                var behind = pending.Where(r => r < head).OrderByDescending(r => r).ToList();
-
-                if (ahead.Any()) return ahead.First();
-
-                if (wrap)
-                {
-                    // C-LOOK: jump to smallest pending (wrap-around among requests)
-                    return pending.OrderBy(r => r).First();
-                }
-
-                // LOOK: reverse direction and pick farthest behind (largest < head)
-                if (behind.Any())
-                {
-                    return behind.First();
-                }
-
-                return pending.OrderBy(r => r).First();
-            }
-            else
-            {
-                var behind = pending.Where(r => r <= head).OrderByDescending(r => r).ToList();
-                var ahead = pending.Where(r => r > head).OrderBy(r => r).ToList();
-
-                if (behind.Any()) return behind.First();
-
-                if (wrap)
-                {
-                    // C-LOOK: jump to largest pending
-                    return pending.OrderByDescending(r => r).First();
-                }
-
-                // LOOK: reverse direction and pick smallest ahead
-                if (ahead.Any())
-                {
-                    return ahead.First();
-                }
-
-                return pending.OrderByDescending(r => r).First();
-            }
         }
 
         /// <summary>
@@ -303,6 +213,7 @@ namespace LibraryOFBabel.Simulation
         {
             if (disposed) throw new ObjectDisposedException(nameof(SimulationEngine));
             state.Algorithm = algorithm;
+            strategy = new SchedulingStrategy(state.Algorithm);
             RaiseStateChanged();
         }
 

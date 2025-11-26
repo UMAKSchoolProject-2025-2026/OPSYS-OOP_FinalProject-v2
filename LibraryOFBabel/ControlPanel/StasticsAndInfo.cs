@@ -455,8 +455,9 @@ namespace LibraryOFBabel.ControlPanel
             label6.Visible = true;
             txtBoxDistanceMoved.Visible = true;
             label7.Visible = true;
-            txtBoxTimeElapsed.Visible = false;
-            label8.Visible = false;
+            // show time elapsed only for FCFS where applicable
+            txtBoxTimeElapsed.Visible = isFcfs;
+            label8.Visible = isFcfs;
         }
 
         private void StasticsAndInfo_Load(object? sender, EventArgs e)
