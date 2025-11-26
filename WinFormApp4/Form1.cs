@@ -1,5 +1,316 @@
-﻿namespace WinFormsApp4
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace WinFormsApp4
 {
+    // --- Scheduling abstractions ---
+    public interface IScheduler
+    {
+        ScheduleResult Run(IList<ProcessInfo> processes, int timeQuantum = 1);
+    }
+
+    public class ScheduleResult
+    {
+        public List<ProcessResult> ProcessResults { get; } = new List<ProcessResult>();
+        public List<GanttSegment> GanttSegments { get; } = new List<GanttSegment>();
+    }
+
+    public class ProcessResult
+    {
+        public string Id { get; set; }
+        public int Arrival { get; set; }
+        public int Burst { get; set; }
+        public int Start { get; set; }
+        public int Finish { get; set; }
+        public int TAT { get; set; }
+        public int WT { get; set; }
+        public Color Color { get; set; }
+    }
+
+    public class ProcessInfo
+    {
+        public string Name { get; set; }
+        public int Arrival { get; set; }
+        public int Burst { get; set; }
+        public Color Color { get; set; }
+    }
+
+    public class GanttSegment
+    {
+        public string Name { get; }
+        public int Start { get; }
+        public int Finish { get; }
+        public Color Color { get; }
+
+        public GanttSegment(string name, int start, int finish, Color color)
+        {
+            Name = name;
+            Start = start;
+            Finish = finish;
+            Color = color;
+        }
+    }
+
+    // FCFS implementation
+    public class FcfsScheduler : IScheduler
+    {
+        public ScheduleResult Run(IList<ProcessInfo> processes, int timeQuantum = 1)
+        {
+            var res = new ScheduleResult();
+            var list = processes.OrderBy(p => p.Arrival).ToList();
+            int time = 0;
+            foreach (var p in list)
+            {
+                int start = Math.Max(time, p.Arrival);
+                int finish = start + p.Burst;
+                int tat = finish - p.Arrival;
+                int wt = tat - p.Burst;
+
+                res.ProcessResults.Add(new ProcessResult
+                {
+                    Id = p.Name.Replace("Process ", ""),
+                    Arrival = p.Arrival,
+                    Burst = p.Burst,
+                    Start = start,
+                    Finish = finish,
+                    TAT = tat,
+                    WT = wt,
+                    Color = p.Color
+                });
+
+                res.GanttSegments.Add(new GanttSegment(p.Name.Replace("Process ", ""), start, finish, p.Color));
+                time = finish;
+            }
+            return res;
+        }
+    }
+
+    // Non-preemptive SJF
+    public class SjfScheduler : IScheduler
+    {
+        public ScheduleResult Run(IList<ProcessInfo> processes, int timeQuantum = 1)
+        {
+            var res = new ScheduleResult();
+            var list = processes.OrderBy(p => p.Arrival).ToList();
+            var ready = new List<ProcessInfo>();
+            int time = 0;
+
+            while (list.Count > 0 || ready.Count > 0)
+            {
+                ready.AddRange(list.Where(p => p.Arrival <= time));
+                list.RemoveAll(p => p.Arrival <= time);
+
+                if (ready.Count == 0)
+                {
+                    time++;
+                    continue;
+                }
+
+                var p = ready.OrderBy(x => x.Burst).First();
+                ready.Remove(p);
+
+                int start = Math.Max(time, p.Arrival);
+                int finish = start + p.Burst;
+                int tat = finish - p.Arrival;
+                int wt = tat - p.Burst;
+
+                res.ProcessResults.Add(new ProcessResult
+                {
+                    Id = p.Name.Replace("Process ", ""),
+                    Arrival = p.Arrival,
+                    Burst = p.Burst,
+                    Start = start,
+                    Finish = finish,
+                    TAT = tat,
+                    WT = wt,
+                    Color = p.Color
+                });
+
+                res.GanttSegments.Add(new GanttSegment(p.Name.Replace("Process ", ""), start, finish, p.Color));
+                time = finish;
+            }
+
+            return res;
+        }
+    }
+
+    // Preemptive SRTF
+    public class SrtfScheduler : IScheduler
+    {
+        private class SRTFNode
+        {
+            public ProcessInfo Proc { get; set; }
+            public int Remaining { get; set; }
+            public SRTFNode(ProcessInfo p) { Proc = p; Remaining = p.Burst; }
+        }
+
+        public ScheduleResult Run(IList<ProcessInfo> processes, int timeQuantum = 1)
+        {
+            var res = new ScheduleResult();
+            var list = processes.Select(p => new SRTFNode(p)).OrderBy(p => p.Proc.Arrival).ToList();
+
+            int n = list.Count, completed = 0, time = 0;
+            var startTime = processes.ToDictionary(p => p.Name, _ => -1);
+
+            string prevProcName = null;
+            int runStart = 0;
+
+            while (completed < n)
+            {
+                var available = list
+                    .Where(p => p.Proc.Arrival <= time && p.Remaining > 0)
+                    .OrderBy(p => p.Remaining)
+                    .ToList();
+
+                if (available.Count == 0)
+                {
+                    if (prevProcName != null)
+                    {
+                        var orig = processes.First(x => x.Name == prevProcName);
+                        res.GanttSegments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, orig.Color));
+                        prevProcName = null;
+                    }
+                    time++;
+                    continue;
+                }
+
+                var current = available.First();
+
+                if (startTime[current.Proc.Name] == -1)
+                    startTime[current.Proc.Name] = time;
+
+                if (prevProcName != current.Proc.Name)
+                {
+                    if (prevProcName != null)
+                    {
+                        var origPrev = processes.First(x => x.Name == prevProcName);
+                        res.GanttSegments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, origPrev.Color));
+                    }
+                    prevProcName = current.Proc.Name;
+                    runStart = time;
+                }
+
+                current.Remaining--;
+
+                if (current.Remaining == 0)
+                {
+                    completed++;
+                    int finish = time + 1;
+                    int tat = finish - current.Proc.Arrival;
+                    int wt = tat - current.Proc.Burst;
+
+                    res.ProcessResults.Add(new ProcessResult
+                    {
+                        Id = current.Proc.Name.Replace("Process ", ""),
+                        Arrival = current.Proc.Arrival,
+                        Burst = current.Proc.Burst,
+                        Start = startTime[current.Proc.Name],
+                        Finish = finish,
+                        TAT = tat,
+                        WT = wt,
+                        Color = current.Proc.Color
+                    });
+
+                    res.GanttSegments.Add(new GanttSegment(current.Proc.Name.Replace("Process ", ""), runStart, finish, current.Proc.Color));
+                    prevProcName = null;
+                    time++;
+                    continue;
+                }
+
+                time++;
+            }
+
+            if (prevProcName != null)
+            {
+                var orig = processes.First(x => x.Name == prevProcName);
+                res.GanttSegments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, orig.Color));
+            }
+
+            return res;
+        }
+    }
+
+    // Round Robin
+    public class RrScheduler : IScheduler
+    {
+        public ScheduleResult Run(IList<ProcessInfo> processes, int timeQuantum = 1)
+        {
+            var res = new ScheduleResult();
+            int quantum = Math.Max(1, timeQuantum);
+
+            var pending = processes.OrderBy(p => p.Arrival).ToList();
+            var remaining = processes.ToDictionary(p => p.Name, p => p.Burst);
+            var startTimes = processes.ToDictionary(p => p.Name, _ => -1);
+
+            var queue = new Queue<ProcessInfo>();
+            int time = 0;
+
+            void EnqueueArrived()
+            {
+                while (pending.Count > 0 && pending[0].Arrival <= time)
+                {
+                    queue.Enqueue(pending[0]);
+                    pending.RemoveAt(0);
+                }
+            }
+
+            EnqueueArrived();
+
+            while (queue.Count > 0 || pending.Count > 0)
+            {
+                if (queue.Count == 0)
+                {
+                    time = Math.Max(time, pending[0].Arrival);
+                    EnqueueArrived();
+                    continue;
+                }
+
+                var p = queue.Dequeue();
+
+                if (startTimes[p.Name] == -1)
+                    startTimes[p.Name] = Math.Max(time, p.Arrival);
+
+                int startRun = Math.Max(time, p.Arrival);
+                int run = Math.Min(remaining[p.Name], quantum);
+                remaining[p.Name] -= run;
+                time = startRun + run;
+                int finishRun = time;
+
+                res.GanttSegments.Add(new GanttSegment(p.Name.Replace("Process ", ""), startRun, finishRun, p.Color));
+
+                EnqueueArrived();
+
+                if (remaining[p.Name] > 0)
+                {
+                    queue.Enqueue(p);
+                }
+                else
+                {
+                    int finish = time;
+                    int tat = finish - p.Arrival;
+                    int wt = tat - p.Burst;
+
+                    res.ProcessResults.Add(new ProcessResult
+                    {
+                        Id = p.Name.Replace("Process ", ""),
+                        Arrival = p.Arrival,
+                        Burst = p.Burst,
+                        Start = startTimes[p.Name],
+                        Finish = finish,
+                        TAT = tat,
+                        WT = wt,
+                        Color = p.Color
+                    });
+                }
+            }
+
+            return res;
+        }
+    }
+
     public partial class Form1 : Form
     {
         private int processCounter = 1;
@@ -37,41 +348,6 @@
             panelGantt.AutoScroll = false;
             cpuDatagrid.ScrollBars = ScrollBars.None;
         }
-        public class SRTFProcess
-        {
-            public ProcessInfo Proc { get; set; }
-            public int Remaining { get; set; }
-
-            public SRTFProcess(ProcessInfo p)
-            {
-                Proc = p;
-                Remaining = p.Burst;
-            }
-        }
-
-        public class ProcessInfo
-        {
-            public string Name { get; set; }
-            public int Arrival { get; set; }
-            public int Burst { get; set; }
-            public Color Color { get; set; }
-        }
-
-        public class GanttSegment
-        {
-            public string Name { get; }
-            public int Start { get; }
-            public int Finish { get; }
-            public Color Color { get; }
-
-            public GanttSegment(string name, int start, int finish, Color color)
-            {
-                Name = name;
-                Start = start;
-                Finish = finish;
-                Color = color;
-            }
-        }
 
         private void ColorizeProcessIDCell(int rowIndex, Color color)
         {
@@ -89,7 +365,7 @@
 
             style.ForeColor = (brightness < 130) ? Color.White : Color.Black;
 
-         
+
             style.SelectionBackColor = color;
             style.SelectionForeColor = style.ForeColor;
 
@@ -304,24 +580,35 @@
                 return;
             }
 
-            switch (selected)
+            IScheduler scheduler = selected switch
             {
-                case "First Come First Serve":
-                    RunFCFS();
-                    break;
+                "First Come First Serve" => new FcfsScheduler(),
+                "Shortest Job First" => new SjfScheduler(),
+                "Shortest Remaining Time First" => new SrtfScheduler(),
+                "Round Robin" => new RrScheduler(),
+                _ => throw new NotSupportedException("Selected algorithm is not supported")
+            };
 
-                case "Shortest Job First":
-                    RunSJF();
-                    break;
+            var result = scheduler.Run(processes, timeQuantum);
 
-                case "Shortest Remaining Time First":
-                    RunSRTF();
-                    break;
-
-                case "Round Robin":
-                    RunRR();
-                    break;
+            // Populate datagrid using scheduler results (keeps UI code separated from algorithm)
+            cpuDatagrid.Rows.Clear();
+            foreach (var pr in result.ProcessResults)
+            {
+                cpuDatagrid.Rows.Add(
+                    pr.Id,
+                    pr.Arrival,
+                    pr.Burst,
+                    pr.Start,
+                    pr.Finish,
+                    pr.TAT,
+                    pr.WT
+                );
+                int rowIndex = cpuDatagrid.Rows.Count - 1;
+                ColorizeProcessIDCell(rowIndex, pr.Color);
             }
+
+            DrawGantt(result.GanttSegments);
 
             AdjustCpuDataGridHeight();
 
@@ -339,245 +626,6 @@
             lblCPU.Visible = true;
             lblWT.Visible = true;
             lblThrough.Visible = true;
-
-        }
-        //------------------------------------------Calculation Methods--------------------------------------------
-
-        private void RunFCFS()
-        {
-            var list = processes.OrderBy(p => p.Arrival).ToList();
-            int time = 0;
-            var segments = new List<GanttSegment>();
-
-            foreach (var p in list)
-            {
-                int start = Math.Max(time, p.Arrival);
-                int finish = start + p.Burst;
-                int tat = finish - p.Arrival;
-                int wait = tat - p.Burst;
-
-                cpuDatagrid.Rows.Add(
-                    p.Name.Replace("Process ", ""),
-                    p.Arrival,
-                    p.Burst,
-                    start,
-                    finish,
-                    tat,
-                    wait
-                );
-
-                //Segment collector
-                segments.Add(new GanttSegment(p.Name.Replace("Process ", ""), start, finish, p.Color));
-
-                time = finish;
-
-                int rowIndex = cpuDatagrid.Rows.Count - 1;
-                ColorizeProcessIDCell(rowIndex, p.Color);
-            }
-
-            DrawGantt(segments);
-        }
-
-        private void RunSJF()
-        {
-            var list = processes.OrderBy(p => p.Arrival).ToList();
-            var ready = new List<ProcessInfo>();
-            int time = 0;
-            var segments = new List<GanttSegment>();
-
-            while (list.Count > 0 || ready.Count > 0)
-            {
-                ready.AddRange(list.Where(p => p.Arrival <= time));
-                list.RemoveAll(p => p.Arrival <= time);
-
-                if (ready.Count == 0)
-                {
-                    time++;
-                    continue;
-                }
-
-                var p = ready.OrderBy(x => x.Burst).First();
-                ready.Remove(p);
-
-                int start = Math.Max(time, p.Arrival);
-                int finish = start + p.Burst;
-                int tat = finish - p.Arrival;
-                int wait = tat - p.Burst;
-
-                cpuDatagrid.Rows.Add(
-                    p.Name.Replace("Process ", ""),
-                    p.Arrival,
-                    p.Burst,
-                    start,
-                    finish,
-                    tat,
-                    wait
-                );
-
-                segments.Add(new GanttSegment(p.Name.Replace("Process ", ""), start, finish, p.Color));
-
-                time = finish;
-
-                int rowIndex = cpuDatagrid.Rows.Count - 1;
-                ColorizeProcessIDCell(rowIndex, p.Color);
-            }
-
-            DrawGantt(segments);
-        }
-        private void RunRR()
-        {
-            int quantum = timeQuantum;
-
-            var remaining = processes.ToDictionary(p => p.Name, p => p.Burst);
-            var queue = new Queue<ProcessInfo>(processes.OrderBy(p => p.Arrival));
-            Dictionary<string, int> startTimes = processes.ToDictionary(p => p.Name, _ => -1);
-
-            int time = 0;
-            var segments = new List<GanttSegment>();
-
-            while (queue.Count > 0)
-            {
-                var p = queue.Dequeue();
-
-                if (p.Arrival > time)
-                    time = p.Arrival;
-
-                if (startTimes[p.Name] == -1)
-                    startTimes[p.Name] = time;
-
-                int startRun = time;
-                int run = Math.Min(remaining[p.Name], quantum);
-                remaining[p.Name] -= run;
-                time += run;
-                int finishRun = time;
-
-                // add per-run segment for timeline accuracy
-                var original = processes.First(x => x.Name == p.Name);
-                segments.Add(new GanttSegment(p.Name.Replace("Process ", ""), startRun, finishRun, original.Color));
-
-                if (remaining[p.Name] > 0)
-                {
-                    queue.Enqueue(p);
-                }
-                else
-                {
-                    int finish = time;
-                    int tat = finish - p.Arrival;
-                    int wait = tat - p.Burst;
-
-                    cpuDatagrid.Rows.Add(
-                        p.Name.Replace("Process ", ""),
-                        p.Arrival,
-                        p.Burst,
-                        startTimes[p.Name],
-                        finish,
-                        tat,
-                        wait
-                    );
-
-                    int rowIndex = cpuDatagrid.Rows.Count - 1;
-                    ColorizeProcessIDCell(rowIndex, original.Color);
-                }
-            }
-
-            DrawGantt(segments);
-        }
-
-        private void RunSRTF()
-        {
-            var list = processes
-                   .Select(p => new SRTFProcess(p))
-                   .OrderBy(p => p.Proc.Arrival)
-                   .ToList();
-
-            int n = list.Count, completed = 0, time = 0;
-            Dictionary<string, int> startTime = processes.ToDictionary(p => p.Name, _ => -1);
-
-            var segments = new List<GanttSegment>();
-            string prevProcName = null;
-            int runStart = 0;
-
-            while (completed < n)
-            {
-                var available = list
-                    .Where(p => p.Proc.Arrival <= time && p.Remaining > 0)
-                    .OrderBy(p => p.Remaining)
-                    .ToList();
-
-                if (available.Count == 0)
-                {
-                    // if idle and running someone, close that slice
-                    if (prevProcName != null)
-                    {
-                        var orig = processes.First(x => x.Name == prevProcName);
-                        segments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, orig.Color));
-                        prevProcName = null;
-                    }
-
-                    time++;
-                    continue;
-                }
-
-                var current = available.First();
-
-                if (startTime[current.Proc.Name] == -1)
-                    startTime[current.Proc.Name] = time;
-
-                // if new process selected, close previous run slice and start new slice
-                if (prevProcName != current.Proc.Name)
-                {
-                    if (prevProcName != null)
-                    {
-                        var origPrev = processes.First(x => x.Name == prevProcName);
-                        segments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, origPrev.Color));
-                    }
-                    prevProcName = current.Proc.Name;
-                    runStart = time;
-                }
-
-                current.Remaining--;
-
-                if (current.Remaining == 0)
-                {
-                    completed++;
-
-                    int finish = time + 1;
-                    int tat = finish - current.Proc.Arrival;
-                    int wait = tat - current.Proc.Burst;
-
-                    cpuDatagrid.Rows.Add(
-                        current.Proc.Name.Replace("Process ", ""),
-                        current.Proc.Arrival,
-                        current.Proc.Burst,
-                        startTime[current.Proc.Name],
-                        finish,
-                        tat,
-                        wait
-                    );
-
-                    var original = processes.First(x => x.Name == current.Proc.Name);
-                    int rowIndex = cpuDatagrid.Rows.Count - 1;
-                    ColorizeProcessIDCell(rowIndex, original.Color);
-
-                    // close the current slice at finish time
-                    segments.Add(new GanttSegment(current.Proc.Name.Replace("Process ", ""), runStart, finish, original.Color));
-                    prevProcName = null;
-                    // advance time after adding finished slice below
-                    time++;
-                    continue;
-                }
-
-                time++;
-            }
-
-            // ensure any trailing slice closed
-            if (prevProcName != null)
-            {
-                var orig = processes.First(x => x.Name == prevProcName);
-                segments.Add(new GanttSegment(prevProcName.Replace("Process ", ""), runStart, time, orig.Color));
-            }
-
-            DrawGantt(segments);
         }
 
         private void btnClearProcess_Click(object sender, EventArgs e)
