@@ -1,0 +1,265 @@
+@startuml Visualization_Architecture
+
+' ============================================================================
+' VISUALIZATION - OpenGL rendering, layout, and visual effects
+' ============================================================================
+
+!define PRIMARY_COLOR #E8EAF6
+!define ACCENT_COLOR #C5CAE9
+!define ENUM_COLOR #FFE0B2
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #3F51B5
+    ArrowColor #3F51B5
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title Visualization Engine Architecture
+caption High-performance OpenGL rendering with SkiaSharp
+
+package "Visualization" {
+    
+    class RadialRenderer {
+        - SKGLControl skglControl
+        - Timer animationTimer
+        - SimulationEngine? engine
+        - PointerPathfinder pointerFinder
+        - DebugOverlayRenderer debugRenderer
+        
+        - float pointerAnglePrevDeg
+        - float pointerAngleTargetDeg
+        - float pointerAngleCurrentDeg
+        - float pointerAnimElapsed
+        - float pointerAnimDuration
+        
+        - List<NodePos> cachedNodePositions
+        - SKPath? cachedWallPath
+        
+        + event NodeClicked
+        + event NodeHovered
+        
+        + RadialConfig Config
+        + SimulationEngine? Engine
+        + bool EnableDiagnostics
+        + bool IsDimmed
+        + bool PointerAnimationEnabled
+        + float PointerAnimationDuration
+        + NodeRenderMode NodeMode
+        
+        + RadialRenderer()
+        + GetVisualizationControl() : Control
+        + Start() : void
+        + Stop() : void
+        + AnimatePointerToHead(int, float) : void
+        + AnimatePointerAlong(int, int, float, int) : void
+        + AnimatePointerBySteps(int, int, float) : void
+        + UpdatePointerProgress(float) : void
+        - OnPaintSurface(object?, SKPaintGLSurfaceEventArgs) : void
+        - OnMouseClick(object?, MouseEventArgs) : void
+        - OnMouseMove(object?, MouseEventArgs) : void
+        - GetNodeIndexFromScreenPoint(float, float) : int
+        - UpdateAnimation(float) : void
+        + Dispose() : void
+    }
+    
+    class RadialConfig {
+        + int NodeCount
+        + float NodeSize
+        + float NodeRingRadius
+        + float WalkwayInnerRadius
+        + float WalkwayThickness
+        + float PointerSize
+        + float ViewportScale
+        + bool AutoFitToViewport
+        + bool ShowNodeLabels
+        + bool WallGlowEnabled
+        + SKColor WalkwayAndNodeFillColor
+        + SKColor WallAndBorderColor
+        + SKColor WallGlowColor
+        
+        + double TotalRadius
+        + float EffectiveWalkwayThickness
+        + float EffectiveWallThickness
+        + float WalkwayOuterRadius
+        + float PointerAnchorRadius
+        
+        + RadialConfig()
+        + Recalculate() : void
+        + GetDensityScale() : float
+        + GetRadiusScale() : float
+    }
+    
+    class RadialLayoutEngine {
+        - RadialConfig config
+        
+        + RadialLayoutEngine(RadialConfig)
+        + GenerateNodePositions() : List<NodePos>
+    }
+    
+    class PointerPathfinder {
+        - RadialConfig config
+        - List<NodePos> nodes
+        - bool allowSeamCrossing
+        
+        + int NodeCount
+        
+        + PointerPathfinder(RadialConfig)
+        + Rebuild() : void
+        + ComputeNonWrappingPathIndices(int, int, int) : List<int>
+        + IsSeamEdge(int, int) : bool
+        + GetNode(int) : NodePos
+    }
+    
+    class VisualFeedbackManager {
+        - Control targetControl
+        - List<VisualEffect> activeEffects
+        
+        + VisualFeedbackManager(Control)
+        + ShowFlash(Point, Color) : void
+        + ShowRipple(Point, Color) : void
+        + ShowToast(string, int) : void
+        + Update(float) : void
+    }
+    
+    class DebugOverlayRenderer {
+        + bool DebugEnabled
+        
+        + DebugOverlayRenderer()
+        + DrawOverlays(SKCanvas, List<NodePos>, RadialConfig, float, float) : void
+    }
+    
+    class SKPaintFactory {
+        {static} + CreateFill(SKColor) : SKPaint
+        {static} + CreateStroke(SKColor, float) : SKPaint
+        {static} + CreateFillWithAlpha(SKColor, byte) : SKPaint
+        {static} + CreateGlow(SKColor, float) : SKPaint
+    }
+    
+    class NodePos {
+        + float X
+        + float Y
+        + float AngleDegrees
+        + float AngleRadians
+        
+        + NodePos(float, float, float, float)
+    }
+    
+    enum NodeRenderMode <<enumeration>> {
+        Circle
+        Hexagon
+    }
+    
+    class NodeHoverEventArgs {
+        + int NodeIndex
+        + int DistanceFromHead
+        + bool HasPendingRequest
+        + bool IsNextTarget
+        
+        + NodeHoverEventArgs(int, int, bool, bool)
+    }
+}
+
+' External references
+class SimulationEngine {
+    + event StateChanged
+    + event StatisticsChanged
+}
+
+class Control {
+}
+
+' Relationships
+RadialRenderer *-- "1" RadialConfig : owns
+RadialRenderer --> SimulationEngine : observes
+RadialRenderer --> RadialLayoutEngine : uses
+RadialRenderer *-- "1" PointerPathfinder : uses
+RadialRenderer *-- "1" DebugOverlayRenderer : uses
+RadialRenderer ..> SKPaintFactory : creates paints
+RadialRenderer ..> NodePos : renders
+RadialRenderer ..> NodeHoverEventArgs : emits events
+RadialRenderer --> NodeRenderMode : uses
+
+RadialLayoutEngine --> RadialConfig : reads
+RadialLayoutEngine ..> NodePos : creates
+
+PointerPathfinder --> RadialConfig : reads
+PointerPathfinder --> "*" NodePos : navigates
+
+VisualFeedbackManager --> Control : enhances
+
+note top of RadialRenderer
+  **High-Performance OpenGL Renderer**
+  
+  Features:
+  • SkiaSharp/OpenGL acceleration
+  • Smooth pointer animation
+  • Click-to-add interaction
+  • Hover tooltips with context
+  • Auto-fit viewport scaling
+  • Hexagon/Circle node modes
+  • Glow effects & shadows
+  
+  Performance:
+  • 60 FPS target
+  • Cached geometry paths
+  • Efficient redraws
+  • GPU-accelerated
+  
+  Interaction:
+  • Mouse click to add requests
+  • Hover for information
+  • Dynamic visual feedback
+end note
+
+note right of RadialConfig
+  **Visual Configuration**
+  
+  Manages:
+  • Layout dimensions
+  • Colors and themes
+  • Scaling factors
+  • Visual effects
+  
+  Auto-calculations:
+  • Density-based sizing
+  • Radius adjustments
+  • Viewport fitting
+end note
+
+note bottom of PointerPathfinder
+  **Seam-Aware Pathfinding**
+  
+  Handles:
+  • Circular wrap detection
+  • Non-wrapping paths
+  • Seam edge identification
+  
+  Used for:
+  • Smooth animations
+  • Avoiding visual jumps
+  • Direction detection
+end note
+
+note left of VisualFeedbackManager
+  **Visual Effects System**
+  
+  Effects:
+  • Flash on events
+  • Ripple animations
+  • Toast notifications
+  
+  Integration:
+  • Time-based updates
+  • Layered rendering
+  • Non-blocking
+end note
+
+@enduml

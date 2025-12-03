@@ -1,0 +1,234 @@
+@startuml UI_Management_Architecture
+
+' ============================================================================
+' UI MANAGEMENT - Control hosting, interactivity, and application layer
+' ============================================================================
+
+!define PRIMARY_COLOR #E8F5E9
+!define ACCENT_COLOR #C8E6C9
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #388E3C
+    ArrowColor #388E3C
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title UI Management & Application Architecture
+caption Main form orchestration, control management, and interactivity
+
+package "Main Application" {
+    
+    class Form1 {
+        - RadialRenderer? renderer
+        - ControlManager? controlManager
+        - ToolTip? sharedToolTip
+        - SimulationEngine? engine
+        - Timer? simulationUpdateTimer
+        - Stopwatch? simulationStopwatch
+        - InteractivityEnhancements? interactivityEnhancements
+        
+        - double lastSimulationTime
+        - double simulationSpeedMultiplier
+        - double simulationAccumulator
+        - int? plannedStepTarget
+        - bool miniGraphFollowPlayback
+        - int visualizationStartingHeadPosition
+        
+        + Form1()
+        - InitializeVisualization() : void
+        - InitializeControlHost() : void
+        - InitializeSimulationEngine() : void
+        - InitializeInteractivityFeatures() : void
+        - Form1_KeyDown(object?, KeyEventArgs) : void
+        - OnNodeClicked(object?, int) : void
+        - OnNodeHovered(object?, NodeHoverEventArgs) : void
+        - ShowStatusMessage(string, int) : void
+        - ShowKeyboardHelp() : void
+        - StartSimulationUpdates() : void
+        - PauseSimulationUpdates() : void
+        - UpdateStatsInUI() : void
+        - PerformCompleteReset(ModeControl) : void
+    }
+    
+    class Program {
+        {static} + Main() : void
+    }
+}
+
+package "UI" {
+    
+    class ControlManager {
+        - Panel hostPanel
+        - ToolTip sharedToolTip
+        - Dictionary<string, UserControl> controls
+        - Dictionary<string, bool> ownership
+        - UserControl? currentControl
+        
+        + UserControl? CurrentControl
+        
+        + ControlManager(Panel, ToolTip)
+        + RegisterControl(string, UserControl, bool) : void
+        + Show(string) : void
+        + GetInstance(string) : UserControl?
+        + Dispose() : void
+    }
+    
+    class InteractivityEnhancements {
+        - Form1 form
+        - RadialRenderer? renderer
+        - SimulationEngine? engine
+        
+        + InteractivityEnhancements(Form1, RadialRenderer?, SimulationEngine?)
+        + Initialize() : void
+        - SetupKeyboardShortcuts() : void
+        - SetupMouseInteractions() : void
+    }
+    
+    class WelcomeDialog {
+        - RichTextBox txtWelcome
+        - Button btnOK
+        
+        + WelcomeDialog()
+        + ShowWelcomeMessage() : DialogResult
+        - InitializeContent() : void
+    }
+}
+
+' External references (from other diagrams)
+class SimulationEngine {
+    + event StateChanged
+    + event StatisticsChanged
+}
+
+class RadialRenderer {
+    + event NodeClicked
+    + event NodeHovered
+}
+
+class ModeControl {
+    + event PlayToggled
+    + event AlgorithmChanged
+    + event ResetRequested
+}
+
+class StasticsAndInfo {
+    + PopulateFromState() : void
+    + UpdateUpcomingFromState() : void
+}
+
+class Panel {
+}
+
+class ToolTip {
+}
+
+class UserControl {
+}
+
+' Relationships
+Form1 --> SimulationEngine : manages
+Form1 --> RadialRenderer : uses
+Form1 --> ControlManager : uses
+Form1 --> InteractivityEnhancements : initializes
+Form1 ..> ModeControl : configures
+Form1 ..> StasticsAndInfo : updates
+
+Program ..> Form1 : launches
+Program ..> WelcomeDialog : shows
+
+ControlManager --> Panel : manages
+ControlManager --> "*" UserControl : hosts
+ControlManager --> ToolTip : shares
+
+InteractivityEnhancements --> Form1 : enhances
+InteractivityEnhancements --> RadialRenderer : monitors
+InteractivityEnhancements --> SimulationEngine : monitors
+
+note top of Form1
+  **Main Application Form**
+  
+  Orchestrates:
+  • Simulation lifecycle
+  • UI updates & synchronization
+  • User interactions
+  • Keyboard shortcuts
+  • Animation timing
+  • Event coordination
+  
+  Manages:
+  • Renderer (visualization)
+  • Engine (simulation)
+  • Control panels (UI)
+  • Tooltips (feedback)
+  
+  Update Loop:
+  • Timer-based stepping
+  • Speed multiplier support
+  • Accumulator pattern
+  • Stats synchronization
+end note
+
+note right of ControlManager
+  **UI Control Host Manager**
+  
+  Responsibilities:
+  • Panel switching
+  • Control lifetime
+  • Shared services
+  
+  Manages:
+  • ModeControl
+  • StasticsAndInfo
+  
+  Features:
+  • Lazy loading
+  • Dispose management
+  • Shared tooltip
+  • Named access
+end note
+
+note bottom of InteractivityEnhancements
+  **Interactivity Layer**
+  
+  Keyboard Shortcuts:
+  • Space: Play/Pause
+  • R: Reset
+  • Arrow keys: Step nav
+  • +/-: Speed control
+  • 1-6: Algorithm select
+  • F1: Help
+  
+  Mouse Interactions:
+  • Click to add request
+  • Hover for tooltips
+  • Visual feedback
+  
+  Integration:
+  • Non-invasive
+  • Event-based
+  • Form1 coordination
+end note
+
+note left of WelcomeDialog
+  **Welcome Screen**
+  
+  Shows on startup:
+  • Application overview
+  • Quick start guide
+  • Key features
+  • Keyboard shortcuts
+  
+  Optional:
+  • Can be dismissed
+  • One-time show
+end note
+
+@enduml

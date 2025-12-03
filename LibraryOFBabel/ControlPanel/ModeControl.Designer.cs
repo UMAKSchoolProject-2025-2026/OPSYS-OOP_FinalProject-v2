@@ -244,11 +244,16 @@
             // trkBarSimSpeed
             // 
             trkBarSimSpeed.Location = new Point(19, 129);
+            trkBarSimSpeed.Maximum = 100;
+            trkBarSimSpeed.Minimum = 0;
             trkBarSimSpeed.Name = "trkBarSimSpeed";
             trkBarSimSpeed.RightToLeft = RightToLeft.Yes;
             trkBarSimSpeed.Size = new Size(291, 45);
             trkBarSimSpeed.TabIndex = 15;
-            trkBarSimSpeed.Value = 5;
+            trkBarSimSpeed.TickFrequency = 10;
+            trkBarSimSpeed.LargeChange = 10;
+            trkBarSimSpeed.SmallChange = 5;
+            trkBarSimSpeed.Value = 50;
             // 
             // btnReset
             // 

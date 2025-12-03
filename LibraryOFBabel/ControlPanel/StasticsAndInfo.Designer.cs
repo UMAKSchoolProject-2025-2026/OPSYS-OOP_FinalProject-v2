@@ -38,12 +38,12 @@
             txtBoxCurrentHeadPos = new TextBox();
             txtBoxCurrentDirection = new TextBox();
             txtBoxDistanceMoved = new TextBox();
-            txtBoxTimeElapsed = new TextBox();
             label4 = new Label();
             label5 = new Label();
             label6 = new Label();
             label7 = new Label();
-            label8 = new Label();
+            label9 = new Label();
+            txtBoxSeekDistance = new TextBox();
             SuspendLayout();
             // 
             // txtShowFormula
@@ -145,16 +145,6 @@
             txtBoxDistanceMoved.TabIndex = 11;
             txtBoxDistanceMoved.TabStop = false;
             // 
-            // txtBoxTimeElapsed
-            // 
-            txtBoxTimeElapsed.Font = new Font("Segoe UI", 12F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            txtBoxTimeElapsed.Location = new Point(227, 615);
-            txtBoxTimeElapsed.Name = "txtBoxTimeElapsed";
-            txtBoxTimeElapsed.ReadOnly = true;
-            txtBoxTimeElapsed.Size = new Size(126, 29);
-            txtBoxTimeElapsed.TabIndex = 12;
-            txtBoxTimeElapsed.TabStop = false;
-            // 
             // label4
             // 
             label4.AutoSize = true;
@@ -195,26 +185,41 @@
             label7.TabIndex = 16;
             label7.Text = "Distance Moved:";
             // 
-            // label8
+            // label9
             // 
-            label8.AutoSize = true;
-            label8.Font = new Font("Segoe UI", 12F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            label8.Location = new Point(13, 618);
-            label8.Name = "label8";
-            label8.Size = new Size(104, 21);
-            label8.TabIndex = 17;
-            label8.Text = "Time Elapsed:";
+            label9.AutoSize = true;
+            label9.Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            label9.ForeColor = SystemColors.Highlight;
+            label9.Location = new Point(13, 373);
+            label9.Name = "label9";
+            label9.Size = new Size(120, 21);
+            label9.TabIndex = 18;
+            label9.Text = "Seek Distance:";
+            label9.Click += label9_Click;
+            // 
+            // txtBoxSeekDistance
+            // 
+            txtBoxSeekDistance.BackColor = Color.FromArgb(240, 248, 255);
+            txtBoxSeekDistance.Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            txtBoxSeekDistance.ForeColor = SystemColors.Highlight;
+            txtBoxSeekDistance.Location = new Point(227, 370);
+            txtBoxSeekDistance.Name = "txtBoxSeekDistance";
+            txtBoxSeekDistance.ReadOnly = true;
+            txtBoxSeekDistance.Size = new Size(126, 29);
+            txtBoxSeekDistance.TabIndex = 19;
+            txtBoxSeekDistance.TabStop = false;
+            txtBoxSeekDistance.TextAlign = HorizontalAlignment.Center;
             // 
             // StasticsAndInfo
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
-            Controls.Add(label8);
+            Controls.Add(txtBoxSeekDistance);
+            Controls.Add(label9);
             Controls.Add(label7);
             Controls.Add(label6);
             Controls.Add(label5);
             Controls.Add(label4);
-            Controls.Add(txtBoxTimeElapsed);
             Controls.Add(txtBoxDistanceMoved);
             Controls.Add(txtBoxCurrentDirection);
             Controls.Add(txtBoxCurrentHeadPos);
@@ -244,11 +249,11 @@
         private TextBox txtBoxCurrentHeadPos;
         private TextBox txtBoxCurrentDirection;
         private TextBox txtBoxDistanceMoved;
-        private TextBox txtBoxTimeElapsed;
         private Label label4;
         private Label label5;
         private Label label6;
         private Label label7;
-        private Label label8;
+        private Label label9;
+        private TextBox txtBoxSeekDistance;
     }
 }

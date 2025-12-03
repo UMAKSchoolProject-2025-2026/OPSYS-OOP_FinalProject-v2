@@ -1,0 +1,201 @@
+@startuml Simulation_Core_Architecture
+
+' ============================================================================
+' SIMULATION CORE - Focused on the simulation engine and state management
+' ============================================================================
+
+!define PRIMARY_COLOR #FFEBEE
+!define ACCENT_COLOR #FFCDD2
+!define ENUM_COLOR #FFE0B2
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #C62828
+    ArrowColor #C62828
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title Simulation Core Architecture
+caption Core simulation engine, state management, and step recording system
+
+package "Simulation.Core" {
+    
+    class SimulationEngine {
+        - SimulationState state
+        - SimulationStats stats
+        - IDiskSchedulingAlgorithm strategy
+        - SimulationStepRecorder stepRecorder
+        - SimulationSnapshot? initialSnapshot
+        - bool recordingSteps
+        - bool disposed
+        
+        + event StateChanged
+        + event StatisticsChanged
+        
+        + CurrentState : SimulationState
+        + CurrentStats : SimulationStats
+        + NextRequest : int?
+        + StepRecorder : SimulationStepRecorder
+        + IsRecordingSteps : bool
+        + CanNavigateBack : bool
+        + CanNavigateForward : bool
+        
+        + SimulationEngine(int, int, SchedulingAlgorithm)
+        + EnqueueRequest(int) : void
+        + EnqueueRequests(IEnumerable<int>) : void
+        + ClearRequests() : void
+        + Step() : bool
+        + StepBack() : bool
+        + StepForward() : bool
+        + ChangeDiskSize(int) : void
+        + Reset(int?) : void
+        + ChangeAlgorithm(SchedulingAlgorithm) : void
+        + EnableStepRecording(bool) : void
+        - CaptureInitialSnapshot() : void
+        - RestoreSnapshot(SimulationSnapshot) : void
+        - RaiseStateChanged() : void
+        - RaiseStatisticsChanged() : void
+        + Dispose() : void
+    }
+    
+    class SimulationState {
+        + int DiskSize
+        + int HeadPosition
+        + int Direction
+        + IReadOnlyList<int> PendingRequests
+        + SchedulingAlgorithm Algorithm
+        + bool LastOperationWasWrap
+        
+        ~ List<int> pendingRequests
+        ~ List<double> layerRotationOffsets
+        ~ int[] reusableRequestBuffer
+        ~ int reusableRequestCount
+        
+        ~ EnsureReusableRequestBufferCapacity(int) : void
+        ~ FillReusableRequestBuffer() : int
+    }
+    
+    class SimulationStats {
+        + long TotalSeekDistance
+        + int RequestsServed
+        + double AverageSeek
+        
+        + SimulationStats()
+        + SimulationStats(long, int)
+    }
+    
+    class SimulationStepRecorder {
+        - List<SimulationSnapshot> history
+        - int currentIndex
+        
+        + bool CanStepBack
+        + bool CanStepForward
+        + bool IsInHistoryView
+        + int CurrentStepIndex
+        + int TotalSteps
+        
+        + SimulationStepRecorder()
+        + RecordStep(SimulationState, SimulationStats, int?, int) : void
+        + StepBack() : SimulationSnapshot?
+        + StepForward() : SimulationSnapshot?
+        + GetCurrentSnapshot() : SimulationSnapshot?
+        + JumpToStep(int) : SimulationSnapshot?
+        + Clear() : void
+        + ReturnToLive() : SimulationSnapshot?
+        + GetAllSnapshots() : IReadOnlyList<SimulationSnapshot>
+        + PeekPreviousStep() : SimulationSnapshot?
+        + PeekNextStep() : SimulationSnapshot?
+        + GetStepAtIndex(int) : SimulationSnapshot?
+    }
+    
+    class SimulationSnapshot {
+        + int HeadPosition
+        + int Direction
+        + List<int> PendingRequests
+        + long TotalSeekDistance
+        + int RequestsServed
+        + int? ServedRequest
+        + int SeekDistanceForThisStep
+        
+        + SimulationSnapshot(int, int, List<int>, long, int, int?, int)
+        + Clone() : SimulationSnapshot
+    }
+    
+    enum SchedulingAlgorithm <<enumeration>> {
+        FCFS
+        SSTF
+        SCAN
+        CSCAN
+        LOOK
+        CLOOK
+    }
+}
+
+' Relationships
+SimulationEngine *-- "1" SimulationState : contains
+SimulationEngine *-- "1" SimulationStats : contains
+SimulationEngine *-- "1" SimulationStepRecorder : owns
+SimulationEngine ..> SimulationSnapshot : creates/restores
+
+SimulationState --> SchedulingAlgorithm : references
+
+SimulationStepRecorder *-- "*" SimulationSnapshot : stores history
+
+note top of SimulationEngine
+  **Core Simulation Engine**
+  
+  Responsibilities:
+  • Execute scheduling algorithms
+  • Manage disk head movement
+  • Track statistics in real-time
+  • Support step-by-step navigation
+  • Record simulation history
+  • Fire state change events
+  • Handle algorithm switching
+  
+  Key Features:
+  • Forward/backward stepping
+  • State snapshot/restore
+  • Event-driven updates
+  • Disposable resources
+end note
+
+note right of SimulationStepRecorder
+  **Step Recording & Navigation**
+  
+  Enables:
+  • Time-travel debugging
+  • Step forward/backward
+  • Jump to specific step
+  • Return to live mode
+  • Complete history access
+  
+  Used for:
+  • Educational playback
+  • Algorithm analysis
+  • Visual debugging
+end note
+
+note bottom of SimulationState
+  **Immutable State Snapshot**
+  
+  Contains:
+  • Current disk configuration
+  • Head position & direction
+  • Pending request queue
+  • Active algorithm
+  • Performance buffers
+  
+  Optimizations:
+  • Reusable buffers
+  • Lazy copying
+end note
+
+@enduml

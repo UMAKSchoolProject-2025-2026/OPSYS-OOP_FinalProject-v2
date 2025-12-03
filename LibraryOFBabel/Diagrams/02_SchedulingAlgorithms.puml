@@ -1,0 +1,189 @@
+@startuml Scheduling_Algorithms_Architecture
+
+' ============================================================================
+' SCHEDULING ALGORITHMS - Algorithm implementations and strategy pattern
+' ============================================================================
+
+!define PRIMARY_COLOR #E1F5FE
+!define INTERFACE_COLOR #C8E6C9
+!define ACCENT_COLOR #B3E5FC
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #0277BD
+    ArrowColor #0277BD
+    FontName Arial
+}
+
+skinparam interface {
+    BackgroundColor INTERFACE_COLOR
+    BorderColor #388E3C
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title Disk Scheduling Algorithms Architecture
+caption Strategy pattern implementation for real-time and simulation algorithms
+
+package "Simulation.Algorithms" {
+    
+    interface IDiskSchedulingAlgorithm <<interface>> {
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class SchedulingStrategy {
+        - IDiskSchedulingAlgorithm strategy
+        
+        + SchedulingStrategy(SchedulingAlgorithm)
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    package "Real-Time Implementations" #F0F8FF {
+        class FCFSAlgorithm {
+            + ChooseNextRequest(SimulationState) : int
+        }
+        
+        class SSTFAlgorithm {
+            + ChooseNextRequest(SimulationState) : int
+        }
+        
+        class ScanAlgorithm {
+            - bool circular
+            
+            + ScanAlgorithm(bool circular)
+            + ChooseNextRequest(SimulationState) : int
+        }
+        
+        class LookAlgorithm {
+            - bool circular
+            
+            + LookAlgorithm(bool circular)
+            + ChooseNextRequest(SimulationState) : int
+        }
+    }
+    
+    package "Simulation/Prediction Algorithms" #FFF8E1 {
+        class FCFS {
+            {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+        }
+        
+        class SSTF {
+            {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+        }
+        
+        class SCAN {
+            {static} + Simulate(SimulationState, bool includeLastWrap) : (List<int> VisitOrder, long TotalDistance)
+        }
+        
+        class LOOK {
+            {static} + Simulate(SimulationState, bool includeLastWrap) : (List<int> VisitOrder, long TotalDistance)
+        }
+        
+        class CLOOK {
+            {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+        }
+    }
+}
+
+' External reference
+class SimulationState {
+    + int DiskSize
+    + int HeadPosition
+    + int Direction
+    + IReadOnlyList<int> PendingRequests
+    + SchedulingAlgorithm Algorithm
+}
+
+enum SchedulingAlgorithm <<enumeration>> {
+    FCFS
+    SSTF
+    SCAN
+    CSCAN
+    LOOK
+    CLOOK
+}
+
+' Relationships - Strategy Pattern
+IDiskSchedulingAlgorithm <|.. SchedulingStrategy : implements
+SchedulingStrategy --> IDiskSchedulingAlgorithm : delegates to
+
+' Real-time implementations
+IDiskSchedulingAlgorithm <|.. FCFSAlgorithm : implements
+IDiskSchedulingAlgorithm <|.. SSTFAlgorithm : implements
+IDiskSchedulingAlgorithm <|.. ScanAlgorithm : implements
+IDiskSchedulingAlgorithm <|.. LookAlgorithm : implements
+
+' All algorithms read from state
+IDiskSchedulingAlgorithm ..> SimulationState : reads
+FCFS ..> SimulationState : simulates
+SSTF ..> SimulationState : simulates
+SCAN ..> SimulationState : simulates
+LOOK ..> SimulationState : simulates
+CLOOK ..> SimulationState : simulates
+
+SchedulingStrategy ..> SchedulingAlgorithm : uses
+
+note top of IDiskSchedulingAlgorithm
+  **Algorithm Interface**
+  
+  Strategy Pattern:
+  • Decouples algorithm from engine
+  • Easy to add new algorithms
+  • Runtime algorithm switching
+  • Testable in isolation
+end note
+
+note bottom of "Real-Time Implementations"
+  **Real-Time Algorithms**
+  
+  Step-by-Step Execution:
+  • Choose next request dynamically
+  • Update state incrementally
+  • Used by SimulationEngine
+  • Interactive playback
+  
+  Characteristics:
+  • FCFS: First-Come-First-Served
+  • SSTF: Shortest Seek Time First
+  • SCAN: Elevator (with/without circular)
+  • LOOK: SCAN without endpoint visits
+end note
+
+note bottom of "Simulation/Prediction Algorithms"
+  **Prediction Algorithms**
+  
+  Complete Path Simulation:
+  • Predict entire visit order
+  • Calculate total distance
+  • Used for statistics preview
+  • Display in MiniGraph
+  
+  Return Value:
+  • VisitOrder: Sequence of requests
+  • TotalDistance: Predicted seek time
+  
+  Supports:
+  • Educational mode
+  • Algorithm comparison
+  • What-if analysis
+end note
+
+note right of SchedulingStrategy
+  **Strategy Wrapper**
+  
+  Factory responsibilities:
+  • Create appropriate algorithm
+  • Based on enum selection
+  • Single point of instantiation
+  
+  Simplifies:
+  • Algorithm switching
+  • Engine implementation
+end note
+
+@enduml

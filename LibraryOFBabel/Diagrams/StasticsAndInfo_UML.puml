@@ -1,0 +1,732 @@
+@startuml Comprehensive_System_Architecture
+
+' ============================================================================
+' THEMING AND STYLES
+' ============================================================================
+!define PRIMARY_COLOR #E3F2FD
+!define SECONDARY_COLOR #FFF9C4
+!define ACCENT_COLOR #F3E5F5
+!define ENUM_COLOR #FFE0B2
+!define INTERFACE_COLOR #C8E6C9
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam packageBackgroundColor #FFFFFF
+skinparam packageBorderColor #1976D2
+skinparam packageFontStyle bold
+
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #1976D2
+    ArrowColor #1976D2
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+' ============================================================================
+' MAIN APPLICATION LAYER
+' ============================================================================
+package "Main Application" #E8F5E9 {
+    
+    class Form1 {
+        - RadialRenderer? renderer
+        - ControlManager? controlManager
+        - ToolTip? sharedToolTip
+        - SimulationEngine? engine
+        - Timer? simulationUpdateTimer
+        - Stopwatch? simulationStopwatch
+        - InteractivityEnhancements? interactivityEnhancements
+        
+        - double lastSimulationTime
+        - double simulationSpeedMultiplier
+        - double simulationAccumulator
+        - int? plannedStepTarget
+        - bool miniGraphFollowPlayback
+        - int visualizationStartingHeadPosition
+        
+        + Form1()
+        - InitializeVisualization() : void
+        - InitializeControlHost() : void
+        - InitializeSimulationEngine() : void
+        - InitializeInteractivityFeatures() : void
+        - Form1_KeyDown(object?, KeyEventArgs) : void
+        - OnNodeClicked(object?, int) : void
+        - OnNodeHovered(object?, NodeHoverEventArgs) : void
+        - ShowStatusMessage(string, int) : void
+        - ShowKeyboardHelp() : void
+        - StartSimulationUpdates() : void
+        - PauseSimulationUpdates() : void
+        - UpdateStatsInUI() : void
+        - PerformCompleteReset(ModeControl) : void
+    }
+    
+    class Program {
+        {static} + Main() : void
+    }
+}
+
+' ============================================================================
+' SIMULATION CORE
+' ============================================================================
+package "Simulation.Core" #FFEBEE {
+    
+    class SimulationEngine {
+        - SimulationState state
+        - SimulationStats stats
+        - IDiskSchedulingAlgorithm strategy
+        - SimulationStepRecorder stepRecorder
+        - SimulationSnapshot? initialSnapshot
+        - bool recordingSteps
+        - bool disposed
+        
+        + event StateChanged
+        + event StatisticsChanged
+        
+        + CurrentState : SimulationState
+        + CurrentStats : SimulationStats
+        + NextRequest : int?
+        + StepRecorder : SimulationStepRecorder
+        + IsRecordingSteps : bool
+        + CanNavigateBack : bool
+        + CanNavigateForward : bool
+        
+        + SimulationEngine(int, int, SchedulingAlgorithm)
+        + EnqueueRequest(int) : void
+        + EnqueueRequests(IEnumerable<int>) : void
+        + ClearRequests() : void
+        + Step() : bool
+        + StepBack() : bool
+        + StepForward() : bool
+        + ChangeDiskSize(int) : void
+        + Reset(int?) : void
+        + ChangeAlgorithm(SchedulingAlgorithm) : void
+        + EnableStepRecording(bool) : void
+        - CaptureInitialSnapshot() : void
+        - RestoreSnapshot(SimulationSnapshot) : void
+        - RaiseStateChanged() : void
+        - RaiseStatisticsChanged() : void
+        + Dispose() : void
+    }
+    
+    class SimulationState {
+        + int DiskSize
+        + int HeadPosition
+        + int Direction
+        + IReadOnlyList<int> PendingRequests
+        + SchedulingAlgorithm Algorithm
+        + bool LastOperationWasWrap
+        
+        ~ List<int> pendingRequests
+        ~ List<double> layerRotationOffsets
+        ~ int[] reusableRequestBuffer
+        ~ int reusableRequestCount
+        
+        ~ EnsureReusableRequestBufferCapacity(int) : void
+        ~ FillReusableRequestBuffer() : int
+    }
+    
+    class SimulationStats {
+        + long TotalSeekDistance
+        + int RequestsServed
+        + double AverageSeek
+    }
+    
+    class SimulationStepRecorder {
+        - List<SimulationSnapshot> history
+        - int currentIndex
+        
+        + bool CanStepBack
+        + bool CanStepForward
+        + bool IsInHistoryView
+        + int CurrentStepIndex
+        + int TotalSteps
+        
+        + RecordStep(SimulationState, SimulationStats, int?, int) : void
+        + StepBack() : SimulationSnapshot?
+        + StepForward() : SimulationSnapshot?
+        + GetCurrentSnapshot() : SimulationSnapshot?
+        + JumpToStep(int) : SimulationSnapshot?
+        + Clear() : void
+        + ReturnToLive() : SimulationSnapshot?
+        + GetAllSnapshots() : IReadOnlyList<SimulationSnapshot>
+        + PeekPreviousStep() : SimulationSnapshot?
+        + PeekNextStep() : SimulationSnapshot?
+        + GetStepAtIndex(int) : SimulationSnapshot?
+    }
+    
+    class SimulationSnapshot {
+        + int HeadPosition
+        + int Direction
+        + List<int> PendingRequests
+        + long TotalSeekDistance
+        + int RequestsServed
+        + int? ServedRequest
+        + int SeekDistanceForThisStep
+        
+        + Clone() : SimulationSnapshot
+    }
+    
+    enum SchedulingAlgorithm <<ENUM_COLOR>> {
+        FCFS
+        SSTF
+        SCAN
+        CSCAN
+        LOOK
+        CLOOK
+    }
+}
+
+' ============================================================================
+' SCHEDULING ALGORITHMS
+' ============================================================================
+package "Simulation.Algorithms" #E1F5FE {
+    
+    interface IDiskSchedulingAlgorithm <<INTERFACE_COLOR>> {
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class SchedulingStrategy {
+        - IDiskSchedulingAlgorithm strategy
+        + SchedulingStrategy(SchedulingAlgorithm)
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class FCFSAlgorithm {
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class SSTFAlgorithm {
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class ScanAlgorithm {
+        - bool circular
+        + ScanAlgorithm(bool)
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class LookAlgorithm {
+        - bool circular
+        + LookAlgorithm(bool)
+        + ChooseNextRequest(SimulationState) : int
+    }
+    
+    class FCFS {
+        {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+    }
+    
+    class SSTF {
+        {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+    }
+    
+    class SCAN {
+        {static} + Simulate(SimulationState, bool) : (List<int> VisitOrder, long TotalDistance)
+    }
+    
+    class LOOK {
+        {static} + Simulate(SimulationState, bool) : (List<int> VisitOrder, long TotalDistance)
+    }
+    
+    class CLOOK {
+        {static} + Simulate(SimulationState) : (List<int> VisitOrder, long TotalDistance)
+    }
+}
+
+' ============================================================================
+' CONTROL PANEL & UI
+' ============================================================================
+package "ControlPanel" #FFF3E0 {
+    
+    class ModeControl {
+        + event PlayToggled
+        + event SpeedChanged
+        + event AlgorithmChanged
+        + event StepRequested
+        + event ResetRequested
+        + event AddRequests
+        + event GenerateRandomRequests
+        + event ClearRequests
+        + event DiskSizeChanged
+        + event HeadStartPositionChanged
+        + event StepByStepToggled
+        + event StepNextRequested
+        + event StepPrevRequested
+        
+        - bool isPlaying
+        - bool suppressValueChangedEvents
+        
+        + int RandomRequestCount
+        + int DiskSize
+        + int HeadStartPosition
+        
+        + ModeControl()
+        - WireInternals() : void
+        - UpdateControlsEnabledState(bool) : void
+        - UpdateHeadStartMaximumFromDiskSize() : void
+        + SetDiskSize(int) : void
+        + SetHeadStartPosition(int) : void
+        + SetRequestText(IEnumerable<int>) : void
+        + SetPlaying(bool) : void
+        + SetSpeed(int) : void
+        + SetAlgorithm(SchedulingAlgorithm) : void
+        + ResetToInitialState() : void
+    }
+    
+    class StasticsAndInfo {
+        - UpcomingRequestsPanel? UpcomingPanel
+        - Panel? MiniGraphPanel
+        - Label? MiniServedLabel
+        - List<int> diagramRequests
+        - int diagramHeadPosition
+        - int diagramDiskSize
+        - float diagramProgress
+        - CancellationTokenSource? diagramAnimCts
+        - string? persistedDiagramText
+        - List<int>? persistedFinalRequests
+        - bool isStepByStepMode
+        - bool isSimulationActive
+        - SimulationStats? lastStats
+        
+        + UpcomingRequestsPanel? UpcomingPanel
+        + Panel? MiniGraphPanel
+        + Label? MiniServedLabel
+        
+        + StasticsAndInfo()
+        - InitializeTooltips() : void
+        + SetStepByStepMode(bool) : void
+        + NotifySimulationStarted() : void
+        + NotifySimulationStopped() : void
+        + ForcePredictionRefresh() : void
+        + SetMiniGraphHost(Panel, Label?) : void
+        + SetDiagramProgress(float) : void
+        + AnimateVisitOrderAsync(IEnumerable<int>, int, TimeSpan, CancellationToken) : Task
+        + StopDiagramAnimation() : void
+        + ClearPersistedDiagram() : void
+        + StartProgressiveDrawing() : void
+        + StopProgressiveDrawing() : void
+        + UpdateHeadPosition(int) : void
+        + UpdateTotalSeekTime(long) : void
+        + UpdateAverageSeekTime(double) : void
+        + PopulateFromState(SimulationState, SimulationStats) : void
+        + UpdateUpcomingFromState(SimulationState) : void
+        + SetDiagramData(IEnumerable<int>?, int, int, bool) : void
+        + SetFinalVisitOrder(IEnumerable<int>) : void
+        - BuildCumulativeFormulas(IList<int>) : string
+        - ComputeTotalDistance(IList<int>) : long
+        - UpdateOverrideDiagramText(SimulationStats?) : void
+    }
+    
+    class UpcomingRequestsPanel {
+        - Label lblPrevious
+        - Label lblCurrent
+        - FlowLayoutPanel pnlUpcomingList
+        - Label lblUpcomingHeader
+        - int? lastServed
+        - int? currentRequest
+        - List<int> upcoming
+        - Timer? animTimer
+        - float animProgress
+        
+        + int MaxUpcomingToShow
+        
+        + UpcomingRequestsPanel()
+        + SetQueue(IEnumerable<int>?, int?, int?) : void
+        + NotifyServed(int, IEnumerable<int>?) : void
+        - AnimateTick() : void
+        - UpdateVisuals() : void
+        - CreateUpcomingItem(string, bool) : Control
+    }
+    
+    class MiniGraphControl {
+        - List<int> axisValues
+        - int headPosition
+        - int diskSize
+        - List<int> servedSequence
+        - float diagramProgress
+        - bool stepByStepMode
+        - bool progressiveDrawing
+        - RichTextBox? formulaBox
+        - Label? servedLabel
+        
+        + RichTextBox? FormulaBox
+        + Label? ServedLabel
+        
+        + MiniGraphControl()
+        + EnsureAxis(IEnumerable<int>, int, int) : void
+        + SetDiagramData(IEnumerable<int>?, int, int, bool) : void
+        + SetDiagramProgress(float) : void
+        + NotifyServed(int) : void
+        + ClearServedSequence() : void
+        + EnableStepByStep(bool) : void
+        + StartProgressiveDrawing() : void
+        + StopProgressiveDrawing() : void
+        - RenderMiniGraph(Graphics) : void
+    }
+}
+
+' ============================================================================
+' VISUALIZATION ENGINE
+' ============================================================================
+package "Visualization" #E8EAF6 {
+    
+    class RadialRenderer {
+        - SKGLControl skglControl
+        - Timer animationTimer
+        - SimulationEngine? engine
+        - PointerPathfinder pointerFinder
+        - DebugOverlayRenderer debugRenderer
+        
+        - float pointerAnglePrevDeg
+        - float pointerAngleTargetDeg
+        - float pointerAngleCurrentDeg
+        - float pointerAnimElapsed
+        - float pointerAnimDuration
+        
+        - List<NodePos> cachedNodePositions
+        - SKPath? cachedWallPath
+        
+        + event NodeClicked
+        + event NodeHovered
+        
+        + RadialConfig Config
+        + SimulationEngine? Engine
+        + bool EnableDiagnostics
+        + bool IsDimmed
+        + bool PointerAnimationEnabled
+        + float PointerAnimationDuration
+        + NodeRenderMode NodeMode
+        
+        + RadialRenderer()
+        + GetVisualizationControl() : Control
+        + Start() : void
+        + Stop() : void
+        + AnimatePointerToHead(int, float) : void
+        + AnimatePointerAlong(int, int, float, int) : void
+        + AnimatePointerBySteps(int, int, float) : void
+        + UpdatePointerProgress(float) : void
+        + DrawWalkway(SKCanvas, RadialConfig, float, float) : void
+        + DrawWalls(SKCanvas, RadialConfig, float, float, float, List<NodePos>) : void
+        + DrawCircleNode(SKCanvas, NodePos, RadialConfig, int, float) : void
+        + DrawHexagonNode(SKCanvas, NodePos, RadialConfig, int, float) : void
+        + DrawPointer(SKCanvas, float, RadialConfig, float, float) : void
+        + DrawZoomPanel(Graphics, int, int) : void
+        - OnPaintSurface(object?, SKPaintGLSurfaceEventArgs) : void
+        - OnMouseClick(object?, MouseEventArgs) : void
+        - OnMouseMove(object?, MouseEventArgs) : void
+        - GetNodeIndexFromScreenPoint(float, float) : int
+        - UpdateAnimation(float) : void
+        + Dispose() : void
+    }
+    
+    class RadialConfig {
+        + int NodeCount
+        + float NodeSize
+        + float NodeRingRadius
+        + float WalkwayInnerRadius
+        + float WalkwayThickness
+        + float PointerSize
+        + float ViewportScale
+        + bool AutoFitToViewport
+        + bool ShowNodeLabels
+        + bool WallGlowEnabled
+        + SKColor WalkwayAndNodeFillColor
+        + SKColor WallAndBorderColor
+        + SKColor WallGlowColor
+        
+        + double TotalRadius
+        + float EffectiveWalkwayThickness
+        + float EffectiveWallThickness
+        + float WalkwayOuterRadius
+        + float PointerAnchorRadius
+        
+        + RadialConfig()
+        + Recalculate() : void
+        + GetDensityScale() : float
+        + GetRadiusScale() : float
+    }
+    
+    class RadialLayoutEngine {
+        - RadialConfig config
+        
+        + RadialLayoutEngine(RadialConfig)
+        + GenerateNodePositions() : List<NodePos>
+    }
+    
+    class PointerPathfinder {
+        - RadialConfig config
+        - List<NodePos> nodes
+        - bool allowSeamCrossing
+        
+        + int NodeCount
+        
+        + PointerPathfinder(RadialConfig)
+        + Rebuild() : void
+        + ComputeNonWrappingPathIndices(int, int, int) : List<int>
+        + IsSeamEdge(int, int) : bool
+        + GetNode(int) : NodePos
+    }
+    
+    class VisualFeedbackManager {
+        - Control targetControl
+        - List<VisualEffect> activeEffects
+        
+        + VisualFeedbackManager(Control)
+        + ShowFlash(Point, Color) : void
+        + ShowRipple(Point, Color) : void
+        + ShowToast(string, int) : void
+        + Update(float) : void
+    }
+    
+    class DebugOverlayRenderer {
+        + bool DebugEnabled
+        
+        + DrawOverlays(SKCanvas, List<NodePos>, RadialConfig, float, float) : void
+    }
+    
+    class SKPaintFactory {
+        {static} + CreateFill(SKColor) : SKPaint
+        {static} + CreateStroke(SKColor, float) : SKPaint
+        {static} + CreateFillWithAlpha(SKColor, byte) : SKPaint
+    }
+    
+    class NodePos {
+        + float X
+        + float Y
+        + float AngleDegrees
+        + float AngleRadians
+        
+        + NodePos(float, float, float, float)
+    }
+    
+    enum NodeRenderMode <<ENUM_COLOR>> {
+        Circle
+        Hexagon
+    }
+    
+    class NodeHoverEventArgs {
+        + int NodeIndex
+        + int DistanceFromHead
+        + bool HasPendingRequest
+        + bool IsNextTarget
+    }
+}
+
+' ============================================================================
+' UI MANAGEMENT
+' ============================================================================
+package "UI" #F1F8E9 {
+    
+    class ControlManager {
+        - Panel hostPanel
+        - ToolTip sharedToolTip
+        - Dictionary<string, UserControl> controls
+        - Dictionary<string, bool> ownership
+        - UserControl? currentControl
+        
+        + UserControl? CurrentControl
+        
+        + ControlManager(Panel, ToolTip)
+        + RegisterControl(string, UserControl, bool) : void
+        + Show(string) : void
+        + GetInstance(string) : UserControl?
+        + Dispose() : void
+    }
+    
+    class InteractivityEnhancements {
+        - Form1 form
+        - RadialRenderer? renderer
+        - SimulationEngine? engine
+        
+        + InteractivityEnhancements(Form1, RadialRenderer?, SimulationEngine?)
+        + Initialize() : void
+    }
+    
+    class WelcomeDialog {
+        + WelcomeDialog()
+        + ShowWelcomeMessage() : DialogResult
+    }
+}
+
+' ============================================================================
+' RELATIONSHIPS - MAIN APPLICATION
+' ============================================================================
+Form1 --> SimulationEngine : manages
+Form1 --> RadialRenderer : uses
+Form1 --> ControlManager : uses
+Form1 --> InteractivityEnhancements : initializes
+Form1 ..> ModeControl : configures
+Form1 ..> StasticsAndInfo : updates
+
+Program ..> Form1 : launches
+
+' ============================================================================
+' RELATIONSHIPS - SIMULATION CORE
+' ============================================================================
+SimulationEngine *-- SimulationState : contains
+SimulationEngine *-- SimulationStats : contains
+SimulationEngine *-- SimulationStepRecorder : owns
+SimulationEngine --> IDiskSchedulingAlgorithm : uses
+SimulationEngine ..> SimulationSnapshot : creates
+
+SimulationState --> SchedulingAlgorithm : references
+
+SimulationStepRecorder *-- SimulationSnapshot : stores
+
+' ============================================================================
+' RELATIONSHIPS - ALGORITHMS
+' ============================================================================
+SchedulingStrategy ..|> IDiskSchedulingAlgorithm : implements
+SchedulingStrategy --> IDiskSchedulingAlgorithm : delegates to
+
+FCFSAlgorithm ..|> IDiskSchedulingAlgorithm : implements
+SSTFAlgorithm ..|> IDiskSchedulingAlgorithm : implements
+ScanAlgorithm ..|> IDiskSchedulingAlgorithm : implements
+LookAlgorithm ..|> IDiskSchedulingAlgorithm : implements
+
+IDiskSchedulingAlgorithm ..> SimulationState : reads
+
+FCFS ..> SimulationState : simulates
+SSTF ..> SimulationState : simulates
+SCAN ..> SimulationState : simulates
+LOOK ..> SimulationState : simulates
+CLOOK ..> SimulationState : simulates
+
+' ============================================================================
+' RELATIONSHIPS - CONTROL PANEL
+' ============================================================================
+StasticsAndInfo --> UpcomingRequestsPanel : contains
+StasticsAndInfo --> MiniGraphControl : uses
+StasticsAndInfo ..> SimulationState : displays
+StasticsAndInfo ..> SimulationStats : displays
+
+ModeControl ..> SchedulingAlgorithm : selects
+
+' ============================================================================
+' RELATIONSHIPS - VISUALIZATION
+' ============================================================================
+RadialRenderer *-- RadialConfig : owns
+RadialRenderer --> SimulationEngine : observes
+RadialRenderer --> RadialLayoutEngine : uses
+RadialRenderer --> PointerPathfinder : uses
+RadialRenderer --> DebugOverlayRenderer : uses
+RadialRenderer --> SKPaintFactory : uses
+RadialRenderer ..> NodePos : generates
+RadialRenderer ..> NodeHoverEventArgs : emits
+
+RadialLayoutEngine --> RadialConfig : uses
+RadialLayoutEngine ..> NodePos : creates
+
+PointerPathfinder --> RadialConfig : uses
+PointerPathfinder ..> NodePos : uses
+
+VisualFeedbackManager --> "target" Control : enhances
+
+' ============================================================================
+' RELATIONSHIPS - UI MANAGEMENT
+' ============================================================================
+ControlManager --> "host" Panel : manages
+ControlManager --> "controls" UserControl : hosts
+ControlManager --> ToolTip : shares
+
+InteractivityEnhancements --> Form1 : enhances
+InteractivityEnhancements --> RadialRenderer : uses
+InteractivityEnhancements --> SimulationEngine : uses
+
+' ============================================================================
+' NOTES AND DOCUMENTATION
+' ============================================================================
+
+note top of Form1
+  **Main Application Form**
+  
+  Orchestrates the entire application:
+  • Manages simulation lifecycle
+  • Coordinates UI updates
+  • Handles user interactions
+  • Implements keyboard shortcuts
+  • Controls animation timing
+end note
+
+note right of SimulationEngine
+  **Core Simulation Engine**
+  
+  Responsibilities:
+  • Execute scheduling algorithms
+  • Manage disk head movement
+  • Track statistics
+  • Support step-by-step navigation
+  • Record simulation history
+  • Fire state change events
+end note
+
+note bottom of RadialRenderer
+  **High-Performance OpenGL Renderer**
+  
+  Features:
+  • SkiaSharp/OpenGL acceleration
+  • Smooth pointer animation
+  • Click-to-add interaction
+  • Hover tooltips
+  • Auto-fit viewport scaling
+  • Hexagon/Circle node modes
+  • Glow effects
+end note
+
+note left of ControlManager
+  **UI Control Host Manager**
+  
+  Manages panel switching between:
+  • ModeControl (configuration)
+  • StasticsAndInfo (display)
+  
+  Provides shared tooltip service
+end note
+
+note bottom of "Simulation.Algorithms"
+  **Disk Scheduling Algorithms**
+  
+  Implemented algorithms:
+  • FCFS - First Come First Served
+  • SSTF - Shortest Seek Time First
+  • SCAN - Elevator algorithm
+  • C-SCAN - Circular SCAN
+  • LOOK - SCAN without end visits
+  • C-LOOK - Circular LOOK
+  
+  Each has:
+  • Real-time implementation (step-by-step)
+  • Simulation method (predict full path)
+end note
+
+note top of StasticsAndInfo
+  **Statistics Display & Prediction**
+  
+  Shows:
+  • Current statistics
+  • Predicted path & distance
+  • Formula breakdown
+  • Mini visualization graph
+  • Upcoming requests queue
+  
+  Supports step-by-step mode
+  with progressive drawing
+end note
+
+note right of MiniGraphControl
+  **Compact Visualization**
+  
+  Mini-graph showing:
+  • Disk axis with requests
+  • Head start position
+  • Served sequence (dots)
+  • Progressive animation
+  
+  Updates in real-time or
+  step-by-step mode
+end note
+
+@enduml

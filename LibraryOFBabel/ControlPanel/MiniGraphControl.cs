@@ -10,37 +10,99 @@ using System.Windows.Forms;
 
 namespace LibraryOFBabel.ControlPanel
 {
-    // Self-contained panel that renders the mini path graph and provides export/animation APIs.
+    /// <summary>
+    /// Custom panel control that visualizes disk scheduling algorithms as an interactive graph
+    /// </summary>
     public class MiniGraphControl : Panel
     {
-        // linkable external UI pieces
+        /// <summary>
+        /// Text box for displaying distance calculation formulas
+        /// </summary>
         public RichTextBox? FormulaBox { get; set; }
+        
+        /// <summary>
+        /// Label displaying the count of served requests
+        /// </summary>
         public Label? ServedLabel { get; set; }
 
-        // diagram data
+        /// <summary>
+        /// List of pending cylinder requests to be visualized
+        /// </summary>
         private List<int> diagramRequests = new List<int>();
+        
+        /// <summary>
+        /// Current position of the disk head
+        /// </summary>
         private int diagramHeadPosition = 0;
+        
+        /// <summary>
+        /// Total number of cylinders on the disk
+        /// </summary>
         private int diagramDiskSize = 200;
+        
+        /// <summary>
+        /// Animation progress from 0.0 to 1.0
+        /// </summary>
         private float diagramProgress = 1f;
+        
+        /// <summary>
+        /// Cancellation token source for stopping diagram animations
+        /// </summary>
         private CancellationTokenSource? diagramAnimCts;
+        
+        /// <summary>
+        /// Cached text for the diagram formula display
+        /// </summary>
         private string? persistedDiagramText;
+        
+        /// <summary>
+        /// Pre-calculated final visit order for visualization
+        /// </summary>
         private List<int>? persistedFinalRequests;
-
-        // visualization backing: these represent the sequence of actually served cylinders
+        
+        /// <summary>
+        /// X-axis tick marks for cylinder positions
+        /// </summary>
         private List<int> axisTicks = new List<int>();
+        
+        /// <summary>
+        /// Sequence of cylinders that have been served
+        /// </summary>
         private List<int> servedSequence = new List<int>();
-
-        // --- cache to avoid reinitializing axis every tick ---
+        
+        /// <summary>
+        /// Snapshot of pending requests for change detection
+        /// </summary>
         private string? lastPendingSnapshot;
+        
+        /// <summary>
+        /// Last recorded head position for change detection
+        /// </summary>
         private int lastHeadPosition = -1;
+        
+        /// <summary>
+        /// Last recorded disk size for change detection
+        /// </summary>
         private int lastDiskSize = -1;
-
-        // context menu
+        
+        /// <summary>
+        /// Context menu for export and clear operations
+        /// </summary>
         private ContextMenuStrip miniCtxMenu = new ContextMenuStrip();
-
-        // Step-by-step state
+        
+        /// <summary>
+        /// Indicates if step-by-step mode is active
+        /// </summary>
         private bool stepByStepEnabled = false;
+        
+        /// <summary>
+        /// Indicates if progressive drawing mode is active
+        /// </summary>
+        private bool progressiveDrawingMode = false;
 
+        /// <summary>
+        /// Initializes the mini graph control with double buffering and context menu
+        /// </summary>
         public MiniGraphControl()
         {
             DoubleBuffered = true;
@@ -57,73 +119,14 @@ namespace LibraryOFBabel.ControlPanel
             MouseMove += PnlMiniGraph_MouseMove;
             MouseClick += PnlMiniGraph_MouseClick;
         }
-
-        private void ClearMiniGraphData()
-        {
-            servedSequence.Clear();
-            axisTicks.Clear();
-            UpdateServedLabel();
-            Invalidate();
-        }
-
-        private void ExportMiniGraphCsv()
-        {
-            try
-            {
-                var sb = new StringBuilder();
-                sb.AppendLine("Index,ServedCylinder");
-                for (int i = 0; i < servedSequence.Count; i++) sb.AppendLine($"{i},{servedSequence[i]}");
-
-                var dlg = new SaveFileDialog { Filter = "CSV files|*.csv", DefaultExt = "csv" };
-                if (dlg.ShowDialog() == DialogResult.OK)
-                {
-                    File.WriteAllText(dlg.FileName, sb.ToString());
-                }
-            }
-            catch { }
-        }
-
-        private void ExportMiniGraphPng()
-        {
-            try
-            {
-                using var bmp = new Bitmap(Width, Height);
-                DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
-                var dlg = new SaveFileDialog { Filter = "PNG Image|*.png", DefaultExt = "png" };
-                if (dlg.ShowDialog() == DialogResult.OK)
-                {
-                    bmp.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
-                }
-            }
-            catch { }
-        }
-
-        private void PnlMiniGraph_MouseClick(object? sender, MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Right)
-            {
-                miniCtxMenu.Show(this, e.Location);
-            }
-        }
-
-        private void PnlMiniGraph_MouseMove(object? sender, MouseEventArgs e)
-        {
-            // only redraw hover if there is anything to hit-test
-            var fullSeq = BuildFullSequenceWithHead();
-            if (fullSeq == null || fullSeq.Count == 0) return;
-            var idx = HitTestPoint(e.Location);
-            if (idx >= 0 && idx < fullSeq.Count)
-            {
-                Invalidate();
-            }
-        }
-
-        // Ensure servedSequence reflects progressive reveal based on diagramProgress and persistedFinalRequests.
+        
+        /// <summary>
+        /// Updates the served sequence based on current animation progress
+        /// </summary>
         private void UpdateServedSequenceFromProgress()
         {
             if (persistedFinalRequests == null)
             {
-                // No stable visit order; keep servedSequence as explicit append-only list (unchanged)
                 return;
             }
 
@@ -141,26 +144,24 @@ namespace LibraryOFBabel.ControlPanel
 
             if (p >= 1f - 1e-6f)
             {
-                // fully revealed
                 servedSequence = persistedFinalRequests.ToList();
             }
             else
             {
-                // show only fully revealed served cylinders
                 servedSequence = persistedFinalRequests.Take(fullSegments).ToList();
             }
 
             UpdateServedLabel();
         }
 
-        // New: step-by-step API -------------------------------------------------
-        // Enable or disable step-by-step mode. When enabled the mini-graph will start at 0 revealed.
+        /// <summary>
+        /// Enables or disables step-by-step mode for manual progression
+        /// </summary>
         public void EnableStepByStep(bool enabled)
         {
             stepByStepEnabled = enabled;
             if (enabled)
             {
-                // Start at zero revealed if we have a final order; otherwise do nothing.
                 if (persistedFinalRequests != null && persistedFinalRequests.Count > 0)
                 {
                     diagramProgress = 0f;
@@ -169,18 +170,18 @@ namespace LibraryOFBabel.ControlPanel
             }
             else
             {
-                // reveal everything when leaving step mode
                 SetDiagramProgress(1f);
             }
             Invalidate();
         }
 
-        // Reveal next step (one more served item) when a final visit order is present.
+        /// <summary>
+        /// Reveals the next step in the visualization sequence
+        /// </summary>
         public void NextStep()
         {
             if (persistedFinalRequests == null || persistedFinalRequests.Count == 0) return;
             int total = persistedFinalRequests.Count;
-            // compute current revealed count
             int cur = servedSequence?.Count ?? 0;
             int nextCount = Math.Min(total, cur + 1);
             if (nextCount <= cur) return;
@@ -188,7 +189,9 @@ namespace LibraryOFBabel.ControlPanel
             SetDiagramProgress(p);
         }
 
-        // Hide last revealed step.
+        /// <summary>
+        /// Hides the last revealed step in the visualization sequence
+        /// </summary>
         public void PrevStep()
         {
             if (persistedFinalRequests == null || persistedFinalRequests.Count == 0) return;
@@ -198,17 +201,16 @@ namespace LibraryOFBabel.ControlPanel
             float p = (prevCount == 0) ? 0f : (prevCount / (float)total);
             SetDiagramProgress(p);
         }
-        // ----------------------------------------------------------------------
 
+        /// <summary>
+        /// Computes visual parameters based on rectangle size and point density
+        /// </summary>
         private void ComputeVisualParams(Rectangle rect, out float markerRadius, out float penWidth, out int maxTickLabels)
         {
             float baseMarker = 4f;
             float basePen = 2f;
 
-            // account for head + served points when computing vertical density
             int count = Math.Max(1, ((servedSequence?.Count ?? 0) + 1));
-
-            // use unique axis ticks for horizontal density to ensure tick mapping and point mapping align
             int nAxis = Math.Max(1, axisTicks?.Distinct().Count() ?? 1);
 
             float verticalDensity = rect.Height / (float)Math.Max(1, count);
@@ -223,6 +225,41 @@ namespace LibraryOFBabel.ControlPanel
             maxTickLabels = Math.Max(2, (int)Math.Ceiling((nAxis) / 8.0));
         }
 
+        /// <summary>
+        /// Returns the pre-built sorted unique axis tick list
+        /// </summary>
+        private List<int> GetSortedAxisTicks()
+        {
+            return axisTicks;
+        }
+
+        /// <summary>
+        /// Maps a cylinder value to its X-axis pixel position
+        /// </summary>
+        private float MapCylinderToXPosition(int cylinder, List<int> sortedAxis, int left, int width)
+        {
+            if (sortedAxis == null || sortedAxis.Count == 0)
+                return left;
+
+            cylinder = Math.Clamp(cylinder, 0, Math.Max(0, diagramDiskSize - 1));
+
+            int axisIdx = sortedAxis.IndexOf(cylinder);
+            if (axisIdx < 0)
+            {
+                axisIdx = sortedAxis.Count(x => x < cylinder);
+            }
+
+            int n = sortedAxis.Count;
+            if (n <= 1)
+                return left;
+
+            float t = axisIdx / (float)(n - 1);
+            return left + t * width;
+        }
+
+        /// <summary>
+        /// Performs hit testing to find which point is under the mouse cursor
+        /// </summary>
         private int HitTestPoint(Point p)
         {
             var fullSeq = BuildFullSequenceWithHead();
@@ -231,8 +268,7 @@ namespace LibraryOFBabel.ControlPanel
             int left = 8, right = rect.Width - 8;
             int w = Math.Max(1, right - left);
 
-            // Use the same sorted unique tick list as OnPaint so hit-testing aligns with rendered tick positions.
-            var sorted = axisTicks.Distinct().OrderBy(x => x).ToList();
+            var sorted = GetSortedAxisTicks();
             int n = sorted.Count;
             if (n <= 1) return -1;
 
@@ -243,8 +279,7 @@ namespace LibraryOFBabel.ControlPanel
             int best = -1;
             for (int i = 0; i < fullSeq.Count; i++)
             {
-                int toAxisIdx = Math.Clamp(sorted.IndexOf(fullSeq[i]), 0, n - 1);
-                float x = left + (toAxisIdx / (float)(n - 1)) * w;
+                float x = MapCylinderToXPosition(fullSeq[i], sorted, left, w);
                 float d = Math.Abs(px - x);
                 if (d < bestDist) { bestDist = d; best = i; }
             }
@@ -253,6 +288,9 @@ namespace LibraryOFBabel.ControlPanel
             return best;
         }
 
+        /// <summary>
+        /// Renders the graph visualization
+        /// </summary>
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -273,17 +311,17 @@ namespace LibraryOFBabel.ControlPanel
                 g.DrawLine(axisPen, left, top - 12, right, top - 12);
             }
 
-            if (axisTicks.Count > 0)
+            var sorted = GetSortedAxisTicks();
+
+            if (sorted.Count > 0)
             {
-                // use sorted unique axis ticks for rendering and positioning
-                var sorted = axisTicks.Distinct().OrderBy(x => x).ToList();
                 int n = sorted.Count;
                 using var tickPen = new Pen(Color.FromArgb(200, 150, 150, 150));
                 using var font = new Font(FontFamily.GenericSansSerif, Math.Max(7f, 8f * (markerRadius / 4f)));
-                // draw every unique tick label (user requested)
+                
                 for (int i = 0; i < n; i++)
                 {
-                    float x = left + (i / (float)Math.Max(1, n - 1)) * w;
+                    float x = MapCylinderToXPosition(sorted[i], sorted, left, w);
                     g.DrawLine(tickPen, x, top - 16, x, top - 8);
                     var s = sorted[i].ToString();
                     var sz = g.MeasureString(s, font);
@@ -291,29 +329,24 @@ namespace LibraryOFBabel.ControlPanel
                 }
             }
 
-            // If we have a final planned visit order we still use the progressive draw helper.
             if (persistedFinalRequests != null && persistedFinalRequests.Count > 0)
             {
-                DrawPathProgressive(g, rect, left, top, w, h, markerRadius, penWidth);
+                DrawPathProgressive(g, rect, left, top, w, h, markerRadius, penWidth, sorted);
             }
             else
             {
-                // Build full sequence starting at head then appended served points.
                 var seq = BuildFullSequenceWithHead();
-                if (seq != null && seq.Count > 0 && axisTicks.Count > 0)
+                if (seq != null && seq.Count > 0 && sorted.Count > 0)
                 {
-                    var sorted = axisTicks.Distinct().OrderBy(x => x).ToList();
                     int nAxis = sorted.Count;
                     var points = new List<PointF>(seq.Count);
                     for (int i = 0; i < seq.Count; i++)
                     {
-                        int axisIdx = Math.Clamp(sorted.IndexOf(seq[i]), 0, nAxis - 1);
-                        float x = left + (axisIdx / (float)Math.Max(1, nAxis - 1)) * w;
+                        float x = MapCylinderToXPosition(seq[i], sorted, left, w);
                         float y = top + (i / (float)Math.Max(1, seq.Count - 1)) * h;
                         points.Add(new PointF(x, y));
                     }
 
-                    // draw subtle shadow for connections
                     if (points.Count > 1)
                     {
                         using (var shadowPen = new Pen(Color.FromArgb(40, 0, 0, 0), penWidth + 2f))
@@ -323,16 +356,13 @@ namespace LibraryOFBabel.ControlPanel
                         }
                     }
 
-                    // draw actual path for existing segments (head -> first served, first->second, ...).
                     using var pen = new Pen(Color.FromArgb(200, 34, 139, 34), penWidth);
                     pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
                     pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 
-                    // label font scaled to markerRadius
                     using var labelFont = new Font(FontFamily.GenericSansSerif, Math.Max(7f, 8f * (markerRadius / 4f)), FontStyle.Regular);
 
-                    // Only draw segments that actually exist (i.e., between known points: head + served items)
                     for (int i = 0; i < points.Count - 1; i++)
                     {
                         var a = points[i];
@@ -342,12 +372,10 @@ namespace LibraryOFBabel.ControlPanel
                         float ay = a.Y + (b.Y - a.Y) * 0.5f;
                         DrawArrowhead(g, ax, ay, (float)Math.Atan2(b.Y - a.Y, b.X - a.X), markerRadius);
 
-                        // draw per-segment distance label
                         int distance = Math.Abs(seq[i] - seq[i + 1]);
                         DrawSegmentLabel(g, a, b, distance, labelFont, Color.FromArgb(220, 34, 139, 34));
                     }
-
-                    // draw markers: head highlighted, served points normal
+                    
                     using var fillServed = new SolidBrush(Color.FromArgb(220, 34, 139, 34));
                     using var fillHead = new SolidBrush(Color.FromArgb(220, 30, 144, 255));
                     using var shadowBrush = new SolidBrush(Color.FromArgb(40, 0, 0, 0));
@@ -355,10 +383,8 @@ namespace LibraryOFBabel.ControlPanel
                     for (int i = 0; i < points.Count; i++)
                     {
                         var pnt = points[i];
-                        // shadow
                         g.FillEllipse(shadowBrush, pnt.X - markerRadius + 2, pnt.Y - markerRadius + 2, markerRadius * 2, markerRadius * 2);
 
-                        // head at index 0
                         if (i == 0)
                         {
                             g.FillEllipse(fillHead, pnt.X - markerRadius, pnt.Y - markerRadius, markerRadius * 2, markerRadius * 2);
@@ -371,13 +397,9 @@ namespace LibraryOFBabel.ControlPanel
                 }
                 else
                 {
-                    // even if no served points, draw the head marker alone (helps orientation)
-                    if (axisTicks.Count > 0)
+                    if (sorted.Count > 0)
                     {
-                        var sorted = axisTicks.Distinct().OrderBy(x => x).ToList();
-                        int nAxis = sorted.Count;
-                        var axisIdx = Math.Clamp(sorted.IndexOf(diagramHeadPosition), 0, Math.Max(0, nAxis - 1));
-                        float x = left + (axisIdx / (float)Math.Max(1, nAxis - 1)) * w;
+                        float x = MapCylinderToXPosition(diagramHeadPosition, sorted, left, w);
                         float y = top;
                         using var fillHead = new SolidBrush(Color.FromArgb(220, 30, 144, 255));
                         using var shadowBrush = new SolidBrush(Color.FromArgb(40, 0, 0, 0));
@@ -393,7 +415,10 @@ namespace LibraryOFBabel.ControlPanel
             g.DrawString(labelText, f2, Brushes.DimGray, new PointF(6, rect.Height - 18));
         }
 
-        private void DrawPathProgressive(Graphics g, Rectangle rect, int left, int top, int w, int h, float markerRadius, float penWidth)
+        /// <summary>
+        /// Draws the path with progressive revelation based on animation progress
+        /// </summary>
+        private void DrawPathProgressive(Graphics g, Rectangle rect, int left, int top, int w, int h, float markerRadius, float penWidth, List<int> sorted)
         {
             if (persistedFinalRequests == null || persistedFinalRequests.Count == 0) return;
 
@@ -406,14 +431,12 @@ namespace LibraryOFBabel.ControlPanel
             int fullSegments = (int)Math.Floor(segmentsToDrawF);
             float partial = segmentsToDrawF - fullSegments;
 
-            var sorted = axisTicks.Distinct().OrderBy(x => x).ToList();
             int nAxis = sorted.Count;
 
             var pts = new List<PointF>(seq.Count);
             for (int i = 0; i < seq.Count; i++)
             {
-                int axisIdx = Math.Clamp(sorted.IndexOf(seq[i]), 0, Math.Max(1, nAxis) - 1);
-                float x = left + (axisIdx / (float)Math.Max(1, nAxis - 1)) * w;
+                float x = MapCylinderToXPosition(seq[i], sorted, left, w);
                 float y = top + (i / (float)Math.Max(1, seq.Count - 1)) * h;
                 pts.Add(new PointF(x, y));
             }
@@ -423,10 +446,8 @@ namespace LibraryOFBabel.ControlPanel
             pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 
-            // label font scaled to markerRadius
             using var labelFont = new Font(FontFamily.GenericSansSerif, Math.Max(7f, 8f * (markerRadius / 4f)), FontStyle.Regular);
 
-            // draw full segments
             for (int i = 0; i < fullSegments && i < pts.Count - 1; i++)
             {
                 var a = pts[i];
@@ -436,12 +457,10 @@ namespace LibraryOFBabel.ControlPanel
                 float ay = a.Y + (b.Y - a.Y) * 0.5f;
                 DrawArrowhead(g, ax, ay, (float)Math.Atan2(b.Y - a.Y, b.X - a.X), markerRadius);
 
-                // draw per-segment distance label (fully revealed)
                 int distance = Math.Abs(seq[i] - seq[i + 1]);
                 DrawSegmentLabel(g, a, b, distance, labelFont, Color.FromArgb(220, 34, 139, 34));
             }
 
-            // draw partial segment if requested
             PointF? partialPoint = null;
             if (partial > 1e-6f && fullSegments < pts.Count - 1)
             {
@@ -454,26 +473,21 @@ namespace LibraryOFBabel.ControlPanel
                 DrawArrowhead(g, ax, ay, (float)Math.Atan2(mid.Y - a.Y, mid.X - a.X), markerRadius * 0.8f);
                 partialPoint = mid;
 
-                // draw distance label for partial segment in semi-transparent style
                 int fullDistance = Math.Abs(seq[fullSegments] - seq[fullSegments + 1]);
-                DrawSegmentLabel(g, a, b, fullDistance, labelFont, Color.FromArgb(140, 34, 139, 34)); // translucent
+                DrawSegmentLabel(g, a, b, fullDistance, labelFont, Color.FromArgb(140, 34, 139, 34));
             }
 
-            // draw markers for revealed points (include head and fullSegments reached points)
             using var fill = new SolidBrush(Color.FromArgb(220, 34, 139, 34));
             using var shadowBrush = new SolidBrush(Color.FromArgb(40, 0, 0, 0));
 
-            int markersToShow = Math.Min(pts.Count, fullSegments + 1); // head + fullSegments
+            int markersToShow = Math.Min(pts.Count, fullSegments + 1);
             for (int i = 0; i < markersToShow; i++)
             {
                 var p = pts[i];
-                // shadow
                 g.FillEllipse(shadowBrush, p.X - markerRadius + 2, p.Y - markerRadius + 2, markerRadius * 2, markerRadius * 2);
-                // marker
                 g.FillEllipse(fill, p.X - markerRadius, p.Y - markerRadius, markerRadius * 2, markerRadius * 2);
             }
 
-            // partial marker if present
             if (partialPoint.HasValue)
             {
                 var p = partialPoint.Value;
@@ -482,25 +496,23 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Draws a distance label for a segment
+        /// </summary>
         private void DrawSegmentLabel(Graphics g, PointF a, PointF b, int distance, Font font, Color textColor)
         {
-            // Draw small distance label centered above the segment.
-            // Compute midpoint and a perpendicular offset so labels don't overlap the line.
             var mid = new PointF((a.X + b.X) * 0.5f, (a.Y + b.Y) * 0.5f);
             float dx = b.X - a.X;
             float dy = b.Y - a.Y;
-            // perpendicular normalized
             float len = (float)Math.Max(1e-6, Math.Sqrt(dx * dx + dy * dy));
             float nx = -dy / len;
             float ny = dx / len;
-            // offset magnitude tuned for readability
             float offset = Math.Max(6f, len * 0.03f);
             var labelPos = new PointF(mid.X + nx * offset, mid.Y + ny * offset);
 
             string txt = distance.ToString();
             var sz = g.MeasureString(txt, font);
 
-            // draw translucent rounded background for legibility
             var bgRect = new RectangleF(labelPos.X - sz.Width / 2f - 4f, labelPos.Y - sz.Height / 2f - 2f, sz.Width + 8f, sz.Height + 4f);
             using var bgBrush = new SolidBrush(Color.FromArgb(180, 250, 250, 250));
             using var borderPen = new Pen(Color.FromArgb(200, 200, 200, 200));
@@ -511,6 +523,9 @@ namespace LibraryOFBabel.ControlPanel
             g.DrawString(txt, font, txtBrush, labelPos.X - sz.Width / 2f, labelPos.Y - sz.Height / 2f);
         }
 
+        /// <summary>
+        /// Draws an arrowhead at the specified position and angle
+        /// </summary>
         private void DrawArrowhead(Graphics g, float cx, float cy, float angle, float markerRadius)
         {
             float len = Math.Max(6f, markerRadius * 3f);
@@ -522,47 +537,46 @@ namespace LibraryOFBabel.ControlPanel
             g.FillPolygon(brush, new PointF[] { p1, p2, p3 });
         }
 
+        /// <summary>
+        /// Updates the served label with current count
+        /// </summary>
         private void UpdateServedLabel()
         {
             if (ServedLabel != null)
                 ServedLabel.Text = $"Served: {servedSequence.Count}";
         }
 
+        /// <summary>
+        /// Builds the axis tick marks from current state
+        /// </summary>
         private void BuildAxisTicks()
         {
             var set = new HashSet<int>();
-            // always include head boundaries
             set.Add(0);
             set.Add(Math.Max(0, diagramDiskSize - 1));
 
-            // include pending requests
             if (diagramRequests != null)
             {
                 foreach (var r in diagramRequests) set.Add(Math.Clamp(r, 0, Math.Max(0, diagramDiskSize - 1)));
             }
 
-            // include any persisted final visit order
             if (persistedFinalRequests != null)
             {
                 foreach (var r in persistedFinalRequests) set.Add(Math.Clamp(r, 0, Math.Max(0, diagramDiskSize - 1)));
             }
 
-            // include served sequence so markers align with axis even as dots are appended
             if (servedSequence != null)
             {
                 foreach (var r in servedSequence) set.Add(Math.Clamp(r, 0, Math.Max(0, diagramDiskSize - 1)));
             }
 
-            // include current head position explicitly
             set.Add(Math.Clamp(diagramHeadPosition, 0, Math.Max(0, diagramDiskSize - 1)));
 
             axisTicks = set.OrderBy(x => x).ToList();
         }
 
         /// <summary>
-        /// Ensure the X-axis (axis ticks) is initialized for the provided pending set, head and diskSize.
-        /// This method is idempotent and will only rebuild axis/diagram data when something actually changed.
-        /// It does not clear or modify the progressive servedSequence (NotifyServed controls that).
+        /// Ensures axis is initialized with provided parameters, rebuilding only if changed
         /// </summary>
         public void EnsureAxis(IEnumerable<int>? pending, int headPosition, int diskSize = 200)
         {
@@ -572,7 +586,7 @@ namespace LibraryOFBabel.ControlPanel
                 && lastHeadPosition == headPosition
                 && lastDiskSize == diskSize)
             {
-                return; // nothing changed
+                return;
             }
 
             diagramRequests = incoming;
@@ -589,11 +603,20 @@ namespace LibraryOFBabel.ControlPanel
             Invalidate();
         }
 
+        /// <summary>
+        /// Sets the complete diagram data including requests, head position, and disk size
+        /// </summary>
         public void SetDiagramData(IEnumerable<int>? requests, int headPosition, int diskSize = 200, bool preservePersistedFinalRequests = false)
         {
             var incoming = (requests ?? Enumerable.Empty<int>()).ToList();
 
-            if (incoming.Count > 0)
+            
+            if (progressiveDrawingMode)
+            {
+                persistedDiagramText = null;
+                persistedFinalRequests = null;
+            }
+            else if (incoming.Count > 0)
             {
                 persistedDiagramText = null;
                 if (!preservePersistedFinalRequests) persistedFinalRequests = null;
@@ -607,10 +630,7 @@ namespace LibraryOFBabel.ControlPanel
 
             BuildAxisTicks();
 
-            // If a persisted final visit order exists use it for servedSequence only based
-            // on diagramProgress. Otherwise we keep servedSequence as the explicit
-            // append-only served list (so the path only grows when callers append).
-            if (persistedFinalRequests != null)
+              if (persistedFinalRequests != null && !progressiveDrawingMode)
             {
                 if (diagramProgress >= 1f)
                     servedSequence = persistedFinalRequests.ToList();
@@ -619,8 +639,6 @@ namespace LibraryOFBabel.ControlPanel
             }
             else
             {
-                // do not auto-populate servedSequence from pending requests; rendered path
-                // should grow only when callers append served items.
                 servedSequence = servedSequence ?? new List<int>();
             }
 
@@ -630,8 +648,17 @@ namespace LibraryOFBabel.ControlPanel
             UpdateOverrideDiagramText();
         }
 
+        /// <summary>
+        /// Sets the final predetermined visit order for visualization
+        /// </summary>
         public void SetFinalVisitOrder(IEnumerable<int> visitOrder)
         {
+          
+            if (progressiveDrawingMode)
+            {
+                return;
+            }
+            
             persistedFinalRequests = (visitOrder ?? Enumerable.Empty<int>()).ToList();
             BuildAxisTicks();
             if (diagramProgress >= 1f)
@@ -643,30 +670,30 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Append a served cylinder to the progressive path. Call this when a request is actually served.
-        /// The control will draw a new dot and connect it to the previous point.
+        /// Notifies the graph that a cylinder has been served
         /// </summary>
         public void NotifyServed(int cylinder)
         {
             servedSequence.Add(cylinder);
-            // rebuild axis to ensure the new served value aligns on X axis labels
             BuildAxisTicks();
             UpdateServedLabel();
             Invalidate();
         }
 
         /// <summary>
-        /// Clear the progressive served sequence (does not clear persisted final visit order).
+        /// Clears the progressive served sequence without clearing the final visit order
         /// </summary>
         public void ClearServedSequence()
         {
             servedSequence.Clear();
-            // rebuild axis because servedSequence contributed ticks
             BuildAxisTicks();
             UpdateServedLabel();
             Invalidate();
         }
 
+        /// <summary>
+        /// Builds cumulative distance formulas as a formatted string
+        /// </summary>
         private static string BuildCumulativeFormulas(IList<int> seq)
         {
             if (seq == null || seq.Count < 2) return string.Empty;
@@ -709,7 +736,9 @@ namespace LibraryOFBabel.ControlPanel
             return sb.ToString();
         }
 
-        // helper to compute numeric predicted distance for a sequence
+        /// <summary>
+        /// Computes the total seek distance for a sequence
+        /// </summary>
         private static long ComputeTotalDistance(IList<int> seq)
         {
             if (seq == null || seq.Count < 2) return 0;
@@ -721,6 +750,9 @@ namespace LibraryOFBabel.ControlPanel
             return total;
         }
 
+        /// <summary>
+        /// Updates the formula text box with distance calculations
+        /// </summary>
         private void UpdateOverrideDiagramText()
         {
             if (FormulaBox == null) return;
@@ -748,7 +780,6 @@ namespace LibraryOFBabel.ControlPanel
             var full = BuildCumulativeFormulas(seq);
             sb.Append(full);
 
-            // Add a short predicted-only total to clarify what the formula represents.
             long predicted = ComputeTotalDistance(seq);
             sb.AppendLine();
             sb.AppendLine();
@@ -778,14 +809,19 @@ namespace LibraryOFBabel.ControlPanel
                 updateAction();
         }
 
+        /// <summary>
+        /// Sets the animation progress value (0.0 to 1.0)
+        /// </summary>
         public void SetDiagramProgress(float progress)
         {
             diagramProgress = Math.Clamp(progress, 0f, 1f);
-            // update servedSequence so hover/export reflect currently revealed points
             UpdateServedSequenceFromProgress();
             Invalidate();
         }
 
+        /// <summary>
+        /// Animates the visit order progressively over time
+        /// </summary>
         public async Task AnimateVisitOrderAsync(IEnumerable<int> visitOrder, int startHead, TimeSpan perSegment, CancellationToken token = default)
         {
             diagramAnimCts?.Cancel();
@@ -838,6 +874,9 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Stops any running diagram animation
+        /// </summary>
         public void StopDiagramAnimation()
         {
             try { diagramAnimCts?.Cancel(); } catch { }
@@ -845,17 +884,23 @@ namespace LibraryOFBabel.ControlPanel
             diagramAnimCts = null;
         }
 
+        /// <summary>
+        /// Clears all persisted diagram data
+        /// </summary>
         public void ClearPersistedDiagram()
         {
             persistedDiagramText = null;
             persistedFinalRequests = null;
+            progressiveDrawingMode = false;
             UpdateOverrideDiagramText();
             servedSequence.Clear();
             axisTicks.Clear();
             Invalidate();
         }
 
-        // helper used by external callers when wanting a quick axis list
+        /// <summary>
+        /// Builds an axis list from disk size and pending requests
+        /// </summary>
         public List<int> BuildAxisListFromState(int diskSize, IEnumerable<int> pending)
         {
             var set = new HashSet<int>();
@@ -865,12 +910,115 @@ namespace LibraryOFBabel.ControlPanel
             return set.OrderBy(x => x).ToList();
         }
 
-        // Build a sequence that always starts with head and then the explicit servedSequence.
+        /// <summary>
+        /// Builds a full sequence starting with the head position followed by served items
+        /// </summary>
         private List<int> BuildFullSequenceWithHead()
         {
             var seq = new List<int> { diagramHeadPosition };
             if (servedSequence != null && servedSequence.Count > 0) seq.AddRange(servedSequence);
             return seq;
+        }
+
+        /// <summary>
+        /// Starts progressive drawing mode, clearing predictions
+        /// </summary>
+        public void StartProgressiveDrawing()
+        {
+            progressiveDrawingMode = true;
+            persistedFinalRequests = null;
+            persistedDiagramText = null;
+            servedSequence.Clear();
+            diagramProgress = 0f;
+            UpdateServedLabel();
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Stops progressive drawing mode, allowing predictions again
+        /// </summary>
+        public void StopProgressiveDrawing()
+        {
+            progressiveDrawingMode = false;
+        }
+
+        /// <summary>
+        /// Gets whether progressive drawing mode is active
+        /// </summary>
+        public bool IsProgressiveDrawing => progressiveDrawingMode;
+
+        /// <summary>
+        /// Clears all graph data
+        /// </summary>
+        private void ClearMiniGraphData()
+        {
+            servedSequence.Clear();
+            axisTicks.Clear();
+            UpdateServedLabel();
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Exports the served sequence to a CSV file
+        /// </summary>
+        private void ExportMiniGraphCsv()
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("Index,ServedCylinder");
+                for (int i = 0; i < servedSequence.Count; i++) sb.AppendLine($"{i},{servedSequence[i]}");
+
+                var dlg = new SaveFileDialog { Filter = "CSV files|*.csv", DefaultExt = "csv" };
+                if (dlg.ShowDialog() == DialogResult.OK)
+                {
+                    File.WriteAllText(dlg.FileName, sb.ToString());
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Exports the graph as a PNG image
+        /// </summary>
+        private void ExportMiniGraphPng()
+        {
+            try
+            {
+                using var bmp = new Bitmap(Width, Height);
+                DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                var dlg = new SaveFileDialog { Filter = "PNG Image|*.png", DefaultExt = "png" };
+                if (dlg.ShowDialog() == DialogResult.OK)
+                {
+                    bmp.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Handles mouse click events, showing context menu on right-click
+        /// </summary>
+        private void PnlMiniGraph_MouseClick(object? sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Right)
+            {
+                miniCtxMenu.Show(this, e.Location);
+            }
+        }
+
+        /// <summary>
+        /// Handles mouse move events for hover effects
+        /// </summary>
+        private void PnlMiniGraph_MouseMove(object? sender, MouseEventArgs e)
+        {
+            var fullSeq = BuildFullSequenceWithHead();
+            if (fullSeq == null || fullSeq.Count == 0) return;
+            var idx = HitTestPoint(e.Location);
+            if (idx >= 0 && idx < fullSeq.Count)
+            {
+                Invalidate();
+            }
         }
     }
 }

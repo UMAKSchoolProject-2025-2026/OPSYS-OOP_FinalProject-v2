@@ -12,46 +12,148 @@ using System.IO;
 
 namespace LibraryOFBabel.ControlPanel
 {
+    /// <summary>
+    /// Control displaying simulation statistics, formulas, and predictions
+    /// </summary>
     public partial class StasticsAndInfo : UserControl
     {
-        // expose a panel reference so Form1 can inject/manage it if present in the designer
+        /// <summary>
+        /// Panel showing upcoming request queue
+        /// </summary>
         public UpcomingRequestsPanel? UpcomingPanel { get; set; }
 
-        // external mini-graph host (moved to Form1)
+        /// <summary>
+        /// External panel hosting the mini-graph visualization
+        /// </summary>
         public Panel? MiniGraphPanel { get; private set; }
+        
+        /// <summary>
+        /// Label displaying the count of served requests in mini-graph
+        /// </summary>
         public Label? MiniServedLabel { get; private set; }
 
-        // diagram data for pnlOverrideDiagram (now a RichTextBox)
+        /// <summary>
+        /// Current pending cylinder requests for diagram
+        /// </summary>
         private List<int> diagramRequests = new List<int>();
+        
+        /// <summary>
+        /// Current disk head position for diagram
+        /// </summary>
         private int diagramHeadPosition = 0;
+        
+        /// <summary>
+        /// Total disk size for diagram
+        /// </summary>
         private int diagramDiskSize = 200;
 
-        // progress 0..1 used to reveal the diagram gradually (1 = fully drawn)
+        /// <summary>
+        /// Animation progress from 0.0 to 1.0
+        /// </summary>
         private float diagramProgress = 1f;
 
-        // animation cancellation token source (keeps one active animation at a time)
+        /// <summary>
+        /// Cancellation token source for diagram animations
+        /// </summary>
         private CancellationTokenSource? diagramAnimCts;
 
-        // persist final diagram text until explicit reset
+        /// <summary>
+        /// Cached diagram formula text persisted until reset
+        /// </summary>
         private string? persistedDiagramText;
 
-        // store the full visit order used by an animation so the final persisted formula
-        // always reflects the complete visit order (prevents later updates to diagramRequests
-        // from truncating the final formula)
+        /// <summary>
+        /// Complete visit order used for final formula calculations
+        /// </summary>
         private List<int>? persistedFinalRequests;
 
+        /// <summary>
+        /// Indicates if step-by-step mode is currently active
+        /// </summary>
+        private bool isStepByStepMode = false;
+
+        /// <summary>
+        /// Indicates if simulation playback is currently running
+        /// </summary>
+        private bool isSimulationActive = false;
+
+        /// <summary>
+        /// Cached statistics from last update
+        /// </summary>
+        private SimulationStats? lastStats;
+
+        /// <summary>
+        /// Initializes the statistics control and tooltips
+        /// </summary>
         public StasticsAndInfo()
         {
             InitializeComponent();
+            InitializeTooltips();
         }
 
         /// <summary>
-        /// Assign the external mini-graph host controls (moved to the form) and wire necessary events.
-        /// Safe to call multiple times; previous event handlers are unsubscribed before wiring.
+        /// Configures tooltips for user guidance
+        /// </summary>
+        private void InitializeTooltips()
+        {
+            var tooltip = new ToolTip
+            {
+                AutoPopDelay = 5000,
+                InitialDelay = 500,
+                ReshowDelay = 100,
+                ShowAlways = true
+            };
+
+            tooltip.SetToolTip(txtBoxSeekDistance, "Total seek distance calculated from the formula above.\nIncludes both completed and predicted movements.");
+            tooltip.SetToolTip(label9, "Summary of the total seek distance");
+            tooltip.SetToolTip(txtShowFormula, "Step-by-step calculation of seek distances.\nShows the formula breakdown and totals.");
+        }
+
+        /// <summary>
+        /// Enables or disables step-by-step mode for prediction updates
+        /// </summary>
+        public void SetStepByStepMode(bool enabled)
+        {
+            isStepByStepMode = enabled;
+            if (enabled)
+            {
+                isSimulationActive = false;
+            }
+        }
+
+        /// <summary>
+        /// Marks simulation playback as started to prevent prediction updates
+        /// </summary>
+        public void NotifySimulationStarted()
+        {
+            if (!isStepByStepMode)
+            {
+                isSimulationActive = true;
+            }
+        }
+
+        /// <summary>
+        /// Marks simulation playback as stopped to allow prediction updates
+        /// </summary>
+        public void NotifySimulationStopped()
+        {
+            isSimulationActive = false;
+        }
+
+        /// <summary>
+        /// Clears cached predictions to force recalculation
+        /// </summary>
+        public void ForcePredictionRefresh()
+        {
+            persistedFinalRequests = null;
+            persistedDiagramText = null;
+        }
+
+        /// <summary>
+        /// Assigns the mini-graph host controls and wires event handlers
         /// </summary>
         public void SetMiniGraphHost(Panel panel, Label? servedLabel)
         {
-            // detach old handlers if we had a non-MiniGraphControl panel
             if (MiniGraphPanel != null && !(MiniGraphPanel is MiniGraphControl))
             {
                 try
@@ -64,9 +166,8 @@ namespace LibraryOFBabel.ControlPanel
             }
 
             MiniGraphPanel = panel ?? throw new ArgumentNullException(nameof(panel));
-            MiniServedLabel = servedLabel; // may be null if caller removed the label
+            MiniServedLabel = servedLabel;
 
-            // If host is MiniGraphControl, configure it directly
             if (panel is MiniGraphControl mgc)
             {
                 mgc.FormulaBox = this.txtShowFormula;
@@ -75,7 +176,6 @@ namespace LibraryOFBabel.ControlPanel
             }
             else
             {
-                // wire events to fallback Panel
                 MiniGraphPanel.Paint += PnlMiniGraph_Paint;
                 MiniGraphPanel.MouseMove += PnlMiniGraph_MouseMove;
                 MiniGraphPanel.MouseClick += PnlMiniGraph_MouseClick;
@@ -83,24 +183,25 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
-        // Fallback handlers kept for compatibility when a plain Panel is used as host
+        /// <summary>
+        /// Handles mouse click events for fallback panel
+        /// </summary>
         private void PnlMiniGraph_MouseClick(object? sender, MouseEventArgs e)
         {
-            // show context menu if we have it in the MiniGraphControl scenario; otherwise no-op
-            if (e.Button == MouseButtons.Right && MiniGraphPanel != null)
-            {
-                // If the panel is MiniGraphControl, it will manage its own menu; nothing to do here
-            }
         }
 
+        /// <summary>
+        /// Handles mouse move events for fallback panel
+        /// </summary>
         private void PnlMiniGraph_MouseMove(object? sender, MouseEventArgs e)
         {
-            // noop in fallback; MiniGraphControl handles hover
         }
 
+        /// <summary>
+        /// Renders fallback content when MiniGraphControl is not available
+        /// </summary>
         private void PnlMiniGraph_Paint(object? sender, PaintEventArgs e)
         {
-            // fallback simple text if MiniGraphControl is not used
             var g = e.Graphics;
             var rect = MiniGraphPanel?.ClientRectangle ?? Rectangle.Empty;
             using (var f = new Font(FontFamily.GenericSansSerif, 9f))
@@ -109,11 +210,9 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
-        // The previous implementation included rendering logic here. That code has been moved
-        // into MiniGraphControl to keep a single-responsibility control and avoid duplication.
-
-        // The textual diagram builder and formula logic remain here.
-
+        /// <summary>
+        /// Builds cumulative distance formulas from a cylinder sequence
+        /// </summary>
         private static string BuildCumulativeFormulas(IList<int> seq)
         {
             if (seq == null || seq.Count < 2) return string.Empty;
@@ -156,7 +255,9 @@ namespace LibraryOFBabel.ControlPanel
             return sb.ToString();
         }
 
-        // helper to compute numeric total for a sequence (used to combine with already-traveled distance)
+        /// <summary>
+        /// Computes total seek distance for a cylinder sequence
+        /// </summary>
         private static long ComputeTotalDistance(IList<int> seq)
         {
             if (seq == null || seq.Count < 2) return 0;
@@ -168,63 +269,75 @@ namespace LibraryOFBabel.ControlPanel
             return total;
         }
 
-        private void UpdateOverrideDiagramText()
+        /// <summary>
+        /// Updates the formula text box with distance calculations
+        /// </summary>
+        private void UpdateOverrideDiagramText(SimulationStats? stats = null)
         {
-            if (txtShowFormula == null) return; // designer may not have it
+            if (txtShowFormula == null) return;
 
-            // If no requests but we have a persisted final formula, show it
             if ((diagramRequests == null || diagramRequests.Count == 0) && !string.IsNullOrEmpty(persistedDiagramText))
             {
                 txtShowFormula.Text = persistedDiagramText!;
+                UpdateSeekDistanceFromFormula(persistedDiagramText);
                 return;
             }
 
             if (diagramRequests == null || diagramRequests.Count == 0)
             {
                 txtShowFormula.Text = "No pending requests";
+                if (txtBoxSeekDistance != null)
+                {
+                    txtBoxSeekDistance.Text = "0";
+                }
                 return;
             }
 
-            // Choose which request list to use for rendering:
             var effectiveRequests = (diagramProgress >= 1f - 1e-6f && persistedFinalRequests != null)
                 ? persistedFinalRequests
                 : diagramRequests;
 
-            // sequence from head then arrival/visit order
             var seq = new List<int> { diagramHeadPosition };
             seq.AddRange(effectiveRequests);
 
             var sb = new StringBuilder();
 
-            // Always show the complete per-instance formulas
             var full = BuildCumulativeFormulas(seq);
             sb.Append(full);
 
-            // Compute numeric totals so we can show both predicted-only and combined values
             long predicted = ComputeTotalDistance(seq);
 
-            // try to read already-moved distance from the UI field (PopulateFromState sets txtBoxDistanceMoved)
             long alreadyMoved = 0;
-            try
+            if (stats != null)
             {
-                if (!string.IsNullOrWhiteSpace(txtBoxDistanceMoved.Text))
-                    long.TryParse(txtBoxDistanceMoved.Text, out alreadyMoved);
+                alreadyMoved = stats.TotalSeekDistance;
             }
-            catch { alreadyMoved = 0; }
+            else if (lastStats != null)
+            {
+                alreadyMoved = lastStats.TotalSeekDistance;
+            }
+            else
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(txtBoxDistanceMoved.Text))
+                        long.TryParse(txtBoxDistanceMoved.Text, out alreadyMoved);
+                }
+                catch { alreadyMoved = 0; }
+            }
 
             long combined = alreadyMoved + predicted;
 
-            // Append predicted/combined breakdown so the textual formula matches the value shown in the stats boxes
             sb.AppendLine();
             sb.AppendLine();
             sb.Append($"Predicted distance (this visit order) = {predicted}");
             sb.AppendLine();
             sb.Append($"Total including already moved = {combined}");
 
-            // persist final diagram until Reset clears it
             persistedDiagramText = sb.ToString();
 
-            // assign to RichTextBox text (preserve caret at start)
+            UpdateSeekDistanceTextBox(combined);
+
             Action updateAction = () =>
             {
                 try
@@ -251,6 +364,78 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Extracts and updates seek distance from formula text
+        /// </summary>
+        private void UpdateSeekDistanceFromFormula(string formulaText)
+        {
+            if (txtBoxSeekDistance == null || string.IsNullOrEmpty(formulaText))
+                return;
+
+            try
+            {
+                var lines = formulaText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var line in lines)
+                {
+                    if (line.StartsWith("Total including already moved = ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var valueStr = line.Substring("Total including already moved = ".Length).Trim();
+                        if (long.TryParse(valueStr, out var total))
+                        {
+                            UpdateSeekDistanceTextBox(total);
+                            return;
+                        }
+                    }
+                }
+                
+                foreach (var line in lines)
+                {
+                    if (line.StartsWith("Total = ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var valueStr = line.Substring("Total = ".Length).Trim();
+                        if (long.TryParse(valueStr, out var total))
+                        {
+                            UpdateSeekDistanceTextBox(total);
+                            return;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// Updates seek distance text box in a thread-safe manner
+        /// </summary>
+        private void UpdateSeekDistanceTextBox(long distance)
+        {
+            if (txtBoxSeekDistance == null)
+                return;
+
+            Action updateAction = () =>
+            {
+                try
+                {
+                    txtBoxSeekDistance.Text = distance.ToString();
+                }
+                catch { }
+            };
+
+            if (txtBoxSeekDistance.InvokeRequired)
+            {
+                txtBoxSeekDistance.Invoke(updateAction);
+            }
+            else
+            {
+                updateAction();
+            }
+        }
+
+        /// <summary>
+        /// Sets animation progress value (0.0 to 1.0)
+        /// </summary>
         public void SetDiagramProgress(float progress)
         {
             diagramProgress = Math.Clamp(progress, 0f, 1f);
@@ -258,16 +443,17 @@ namespace LibraryOFBabel.ControlPanel
             else MiniGraphPanel?.Invalidate();
         }
 
+        /// <summary>
+        /// Animates the visit order progressively over time
+        /// </summary>
         public async Task AnimateVisitOrderAsync(IEnumerable<int> visitOrder, int startHead, TimeSpan perSegment, CancellationToken token = default)
         {
-            // if hosted control exists, forward to it
             if (MiniGraphPanel is MiniGraphControl mgc)
             {
                 await mgc.AnimateVisitOrderAsync(visitOrder, startHead, perSegment, token);
                 return;
             }
 
-            // fallback: simple animation that updates textual progress
             diagramAnimCts?.Cancel();
             diagramAnimCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             var ct = diagramAnimCts.Token;
@@ -312,7 +498,6 @@ namespace LibraryOFBabel.ControlPanel
             }
             catch (OperationCanceledException)
             {
-                // leave diagram state as-is
             }
             finally
             {
@@ -324,123 +509,213 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Stops any running diagram animation
+        /// </summary>
         public void StopDiagramAnimation()
         {
             try
             {
                 diagramAnimCts?.Cancel();
             }
-            catch { /* ignore */ }
+            catch { }
             diagramAnimCts?.Dispose();
             diagramAnimCts = null;
 
             if (MiniGraphPanel is MiniGraphControl mgc) mgc.StopDiagramAnimation();
         }
 
+        /// <summary>
+        /// Clears all persisted diagram data and resets display
+        /// </summary>
         public void ClearPersistedDiagram()
         {
             persistedDiagramText = null;
             persistedFinalRequests = null;
-            UpdateOverrideDiagramText();
+            UpdateOverrideDiagramText(lastStats);
+            
+            if (txtBoxSeekDistance != null)
+            {
+                txtBoxSeekDistance.Text = "0";
+            }
+            
             if (MiniGraphPanel is MiniGraphControl mgc) mgc.ClearPersistedDiagram();
         }
 
+        /// <summary>
+        /// Starts progressive drawing mode in mini-graph
+        /// </summary>
+        public void StartProgressiveDrawing()
+        {
+            if (MiniGraphPanel is MiniGraphControl mgc)
+            {
+                mgc.StartProgressiveDrawing();
+            }
+        }
+
+        /// <summary>
+        /// Stops progressive drawing mode in mini-graph
+        /// </summary>
+        public void StopProgressiveDrawing()
+        {
+            if (MiniGraphPanel is MiniGraphControl mgc)
+            {
+                mgc.StopProgressiveDrawing();
+            }
+        }
+
+        /// <summary>
+        /// Updates the current head position display
+        /// </summary>
         public void UpdateHeadPosition(int pos)
         {
             txtBoxCurrentHeadPos.Text = pos.ToString();
         }
 
+        /// <summary>
+        /// Updates the total seek time display
+        /// </summary>
         public void UpdateTotalSeekTime(long totalSeekDistance)
         {
             txtBoxTotalSeekTime.Text = totalSeekDistance.ToString();
         }
 
+        /// <summary>
+        /// Updates the average seek time display
+        /// </summary>
         public void UpdateAverageSeekTime(double average)
         {
             txtBoxAverageSeekTime.Text = average.ToString("F2");
         }
 
+        /// <summary>
+        /// Populates all statistics from current simulation state
+        /// </summary>
         public void PopulateFromState(SimulationState state, SimulationStats stats)
         {
             if (state == null || stats == null) return;
 
-            // common fields
+            lastStats = stats;
+
             txtBoxTotalSeekTime.Text = stats.TotalSeekDistance.ToString();
             txtBoxAverageSeekTime.Text = stats.AverageSeek.ToString("F2");
             txtBoxNumofReqServed.Text = stats.RequestsServed.ToString();
             txtBoxCurrentHeadPos.Text = state.HeadPosition.ToString();
             txtBoxCurrentDirection.Text = (state.Direction >= 0) ? "Right/Increasing" : "Left/Decreasing";
             txtBoxDistanceMoved.Text = stats.TotalSeekDistance.ToString();
-            txtBoxTimeElapsed.Text = string.Empty;
+            
 
-            // algorithm-specific predictions
+            bool shouldUpdatePrediction = false;
+
+            if (isStepByStepMode)
+            {
+                shouldUpdatePrediction = state.PendingRequests.Any();
+            }
+            else if (!isSimulationActive)
+            {
+                shouldUpdatePrediction = (persistedFinalRequests == null || persistedFinalRequests.Count == 0)
+                                         && state.PendingRequests.Any();
+            }
+
             switch (state.Algorithm)
             {
                 case SchedulingAlgorithm.FCFS:
-                {
-                    var simf = FCFS.Simulate(state);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simf.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simf.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + simf.TotalDistance) / (stats.RequestsServed + simf.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(true);
-                    SetFinalVisitOrder(simf.VisitOrder);
-                    break;
-                }
+                    {
+                        var simf = FCFS.Simulate(state);
+                        if (simf.VisitOrder != null && simf.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simf.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simf.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + simf.TotalDistance) / (stats.RequestsServed + simf.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(true);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(simf.VisitOrder);
+                        }
+                        break;
+                    }
 
                 case SchedulingAlgorithm.SSTF:
-                {
-                    var sims = SSTF.Simulate(state);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + sims.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + sims.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + sims.TotalDistance) / (stats.RequestsServed + sims.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(false);
-                    SetFinalVisitOrder(sims.VisitOrder);
-                    break;
-                }
+                    {
+                        var sims = SSTF.Simulate(state);
+                        if (sims.VisitOrder != null && sims.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + sims.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + sims.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + sims.TotalDistance) / (stats.RequestsServed + sims.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(false);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(sims.VisitOrder);
+                        }
+                        break;
+                    }
 
                 case SchedulingAlgorithm.SCAN:
-                {
-                    var simscan = SCAN.Simulate(state, circular: false);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simscan.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simscan.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + simscan.TotalDistance) / (stats.RequestsServed + simscan.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(false);
-                    SetFinalVisitOrder(simscan.VisitOrder);
-                    break;
-                }
+                    {
+                        var simscan = SCAN.Simulate(state, circular: false);
+                        if (simscan.VisitOrder != null && simscan.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simscan.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simscan.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + simscan.TotalDistance) / (stats.RequestsServed + simscan.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(false);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(simscan.VisitOrder);
+                        }
+                        break;
+                    }
 
                 case SchedulingAlgorithm.CSCAN:
-                {
-                    var simcscan = SCAN.Simulate(state, circular: true);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simcscan.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simcscan.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + simcscan.TotalDistance) / (stats.RequestsServed + simcscan.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(false);
-                    SetFinalVisitOrder(simcscan.VisitOrder);
-                    break;
-                }
+                    {
+                        var simcscan = SCAN.Simulate(state, circular: true);
+                        if (simcscan.VisitOrder != null && simcscan.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simcscan.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simcscan.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + simcscan.TotalDistance) / (stats.RequestsServed + simcscan.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(false);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(simcscan.VisitOrder);
+                        }
+                        break;
+                    }
 
                 case SchedulingAlgorithm.LOOK:
-                {
-                    var simlook = LOOK.Simulate(state, circular: false);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simlook.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simlook.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + simlook.TotalDistance) / (stats.RequestsServed + simlook.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(false);
-                    SetFinalVisitOrder(simlook.VisitOrder);
-                    break;
-                }
+                    {
+                        var simlook = LOOK.Simulate(state, circular: false);
+                        if (simlook.VisitOrder != null && simlook.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simlook.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simlook.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + simlook.TotalDistance) / (stats.RequestsServed + simlook.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(false);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(simlook.VisitOrder);
+                        }
+                        break;
+                    }
 
                 case SchedulingAlgorithm.CLOOK:
-                {
-                    var simclook = CLOOK.Simulate(state);
-                    txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simclook.TotalDistance).ToString();
-                    txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simclook.VisitOrder.Count) == 0 ? 0 : (double)(stats.TotalSeekDistance + simclook.TotalDistance) / (stats.RequestsServed + simclook.VisitOrder.Count)).ToString("F2");
-                    SetVisibilityForAlgorithm(false);
-                    SetFinalVisitOrder(simclook.VisitOrder);
-                    break;
-                }
+                    {
+                        var simclook = CLOOK.Simulate(state);
+                        if (simclook.VisitOrder != null && simclook.TotalDistance >= 0)
+                        {
+                            txtBoxTotalSeekTime.Text = (stats.TotalSeekDistance + simclook.TotalDistance).ToString();
+                            txtBoxAverageSeekTime.Text = ((stats.RequestsServed + simclook.VisitOrder.Count) == 0
+                                ? 0
+                                : (double)(stats.TotalSeekDistance + simclook.TotalDistance) / (stats.RequestsServed + simclook.VisitOrder.Count)).ToString("F2");
+                            SetVisibilityForAlgorithm(false);
+                            if (shouldUpdatePrediction) SetFinalVisitOrder(simclook.VisitOrder);
+                        }
+                        break;
+                    }
             }
 
-            // update upcoming panel
             UpdateUpcomingFromState(state);
         }
 
+        /// <summary>
+        /// Sets visibility of algorithm-specific controls
+        /// </summary>
         private void SetVisibilityForAlgorithm(bool isFcfs)
         {
             txtBoxTotalSeekTime.Visible = true;
@@ -455,15 +730,18 @@ namespace LibraryOFBabel.ControlPanel
             label6.Visible = true;
             txtBoxDistanceMoved.Visible = true;
             label7.Visible = true;
-            // show time elapsed only for FCFS where applicable
-            txtBoxTimeElapsed.Visible = isFcfs;
-            label8.Visible = isFcfs;
         }
 
+        /// <summary>
+        /// Handles control load event
+        /// </summary>
         private void StasticsAndInfo_Load(object? sender, EventArgs e)
         {
         }
 
+        /// <summary>
+        /// Updates the upcoming requests panel from simulation state
+        /// </summary>
         public void UpdateUpcomingFromState(SimulationState state)
         {
             if (UpcomingPanel == null) return;
@@ -490,15 +768,15 @@ namespace LibraryOFBabel.ControlPanel
 
             UpcomingPanel.SetQueue(upcoming, current, lastServed: null);
 
-            // forward axis/preview to hosted MiniGraphControl if present
-            // Use EnsureAxis so the mini control decides when to rebuild axis/spacing; avoid resetting every tick.
             if (MiniGraphPanel is MiniGraphControl mgc)
             {
                 mgc.EnsureAxis(pending, state.HeadPosition, state.DiskSize);
-                // do NOT call mgc.SetDiagramData here on every tick; Observe predicted sequences only when user requests animation
             }
         }
 
+        /// <summary>
+        /// Determines next request for SCAN algorithm
+        /// </summary>
         private int DetermineScanUpcoming(SimulationState state)
         {
             var pending = state.PendingRequests;
@@ -510,7 +788,6 @@ namespace LibraryOFBabel.ControlPanel
             {
                 var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
                 if (ahead.Any()) return ahead.First();
-                // if none ahead, SCAN intends to go to end first
                 return disk - 1;
             }
             else
@@ -521,27 +798,33 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Determines next request for C-SCAN algorithm
+        /// </summary>
         private int DetermineCScanUpcoming(SimulationState state)
         {
             var pending = state.PendingRequests;
             int head = state.HeadPosition;
             int dir = state.Direction >= 0 ? 1 : -1;
+            int disk = Math.Max(1, state.DiskSize);
 
             if (dir >= 0)
             {
                 var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
                 if (ahead.Any()) return ahead.First();
-                // otherwise jump to smallest pending
-                return pending.OrderBy(r => r).First();
+                return disk - 1;
             }
             else
             {
                 var behind = pending.Where(r => r <= head).OrderByDescending(r => r).ToList();
                 if (behind.Any()) return behind.First();
-                return pending.OrderByDescending(r => r).First();
+                return 0;
             }
         }
 
+        /// <summary>
+        /// Determines next request for LOOK algorithm
+        /// </summary>
         private int DetermineLookUpcoming(SimulationState state)
         {
             var pending = state.PendingRequests;
@@ -552,7 +835,6 @@ namespace LibraryOFBabel.ControlPanel
             {
                 var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
                 if (ahead.Any()) return ahead.First();
-                // reverse direction and pick farthest behind
                 var behind = pending.Where(r => r < head).OrderByDescending(r => r).ToList();
                 if (behind.Any()) return behind.First();
                 return pending.OrderBy(r => r).First();
@@ -567,7 +849,9 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
-        // Added: DetermineCLookUpcoming to fix missing reference in switch mapping.
+        /// <summary>
+        /// Determines next request for C-LOOK algorithm
+        /// </summary>
         private int DetermineCLookUpcoming(SimulationState state)
         {
             var pending = state.PendingRequests;
@@ -578,18 +862,19 @@ namespace LibraryOFBabel.ControlPanel
             {
                 var ahead = pending.Where(r => r >= head).OrderBy(r => r).ToList();
                 if (ahead.Any()) return ahead.First();
-                // wrap to smallest pending (C-LOOK)
                 return pending.OrderBy(r => r).First();
             }
             else
             {
                 var behind = pending.Where(r => r <= head).OrderByDescending(r => r).ToList();
                 if (behind.Any()) return behind.First();
-                // wrap to largest pending (C-LOOK)
                 return pending.OrderByDescending(r => r).First();
             }
         }
 
+        /// <summary>
+        /// Builds sorted list of axis tick positions from simulation state
+        /// </summary>
         private List<int> BuildAxisListFromState(SimulationState state)
         {
             var set = new HashSet<int>();
@@ -599,6 +884,9 @@ namespace LibraryOFBabel.ControlPanel
             return set.OrderBy(x => x).ToList();
         }
 
+        /// <summary>
+        /// Sets diagram data for visualization
+        /// </summary>
         public void SetDiagramData(IEnumerable<int>? requests, int headPosition, int diskSize = 200, bool preservePersistedFinalRequests = false)
         {
             var incoming = (requests ?? Enumerable.Empty<int>()).ToList();
@@ -615,15 +903,17 @@ namespace LibraryOFBabel.ControlPanel
             diagramProgress = Math.Clamp(diagramProgress, 0f, 1f);
             try { diagramAnimCts?.Cancel(); } catch { }
 
-            // forward to hosted control if present
             if (MiniGraphPanel is MiniGraphControl mgc)
             {
                 mgc.SetDiagramData(requests, headPosition, diskSize, preservePersistedFinalRequests);
             }
 
-            UpdateOverrideDiagramText();
+            UpdateOverrideDiagramText(lastStats);
         }
 
+        /// <summary>
+        /// Sets the final predetermined visit order for visualization
+        /// </summary>
         public void SetFinalVisitOrder(IEnumerable<int> visitOrder)
         {
             persistedFinalRequests = (visitOrder ?? Enumerable.Empty<int>()).ToList();
@@ -631,6 +921,14 @@ namespace LibraryOFBabel.ControlPanel
             {
                 mgc.SetFinalVisitOrder(visitOrder);
             }
+        }
+
+        /// <summary>
+        /// Handles label click event
+        /// </summary>
+        private void label9_Click(object sender, EventArgs e)
+        {
+
         }
     }
 }

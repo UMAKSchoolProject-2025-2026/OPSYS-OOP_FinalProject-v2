@@ -6,46 +6,125 @@ using System.Collections.Generic;
 
 namespace LibraryOFBabel.ControlPanel
 {
+    /// <summary>
+    /// User control for managing simulation playback, algorithm selection, and disk configuration
+    /// </summary>
     public partial class ModeControl : UserControl
     {
-        public event EventHandler<bool>? PlayToggled; // true == playing
-        public event EventHandler<int>? SpeedChanged; // 1..10
+        /// <summary>
+        /// Raised when play/pause state changes
+        /// </summary>
+        public event EventHandler<bool>? PlayToggled;
+        
+        /// <summary>
+        /// Raised when simulation speed changes (1-10 scale)
+        /// </summary>
+        public event EventHandler<int>? SpeedChanged;
+        
+        /// <summary>
+        /// Raised when the scheduling algorithm selection changes
+        /// </summary>
         public event EventHandler<SchedulingAlgorithm>? AlgorithmChanged;
+        
+        /// <summary>
+        /// Raised when step button is clicked
+        /// </summary>
         public event EventHandler? StepRequested;
+        
+        /// <summary>
+        /// Raised when reset button is clicked
+        /// </summary>
         public event EventHandler? ResetRequested;
 
-        // New events for data controls
+        /// <summary>
+        /// Raised when requests should be added to the simulation
+        /// </summary>
         public event EventHandler<IEnumerable<int>>? AddRequests;
+        
+        /// <summary>
+        /// Raised when random requests should be generated
+        /// </summary>
         public event EventHandler<int>? GenerateRandomRequests;
+        
+        /// <summary>
+        /// Raised when all requests should be cleared
+        /// </summary>
         public event EventHandler? ClearRequests;
+        
+        /// <summary>
+        /// Raised when disk size value changes
+        /// </summary>
         public event EventHandler<int>? DiskSizeChanged;
+        
+        /// <summary>
+        /// Raised when head start position changes
+        /// </summary>
         public event EventHandler<int>? HeadStartPositionChanged;
 
-        // New events for step-by-step UI
+        /// <summary>
+        /// Raised when step-by-step mode is toggled
+        /// </summary>
         public event EventHandler<bool>? StepByStepToggled;
+        
+        /// <summary>
+        /// Raised when next step button is clicked
+        /// </summary>
         public event EventHandler? StepNextRequested;
+        
+        /// <summary>
+        /// Raised when previous step button is clicked
+        /// </summary>
         public event EventHandler? StepPrevRequested;
 
+        /// <summary>
+        /// Current play/pause state
+        /// </summary>
         private bool isPlaying;
 
-        // Adjustable random count for GenerateRandom (can be set from code or UI later)
+        /// <summary>
+        /// Number of random requests to generate
+        /// </summary>
         public int RandomRequestCount { get; set; } = 10;
 
-        // suppress programmatic changes from raising events
+        /// <summary>
+        /// Flag to prevent value change events during programmatic updates
+        /// </summary>
         private bool suppressValueChangedEvents;
 
-        // Placeholder text shown in combo box when no valid algorithm is selected
+        /// <summary>
+        /// Placeholder text for algorithm combo box when no selection is made
+        /// </summary>
         private const string AlgorithmPlaceholderText = "Please select an algorithm";
 
+        /// <summary>
+        /// Default disk size value for reset
+        /// </summary>
+        private const int InitialDiskSize = 50;
+        
+        /// <summary>
+        /// Default head start position value for reset
+        /// </summary>
+        private const int InitialHeadStartPosition = 0;
+        
+        /// <summary>
+        /// Default speed slider value for reset
+        /// </summary>
+        private const int InitialSpeedValue = 50;
+
+        /// <summary>
+        /// Initializes the mode control and wires up event handlers
+        /// </summary>
         public ModeControl()
         {
             InitializeComponent();
             WireInternals();
 
-            // ensure head-start maximum matches initial disk size
             UpdateHeadStartMaximumFromDiskSize();
         }
 
+        /// <summary>
+        /// Finds a control by name in the control hierarchy
+        /// </summary>
         private T? FindControl<T>(string name) where T : Control
         {
             try
@@ -58,11 +137,12 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Wires up all internal event handlers and populates controls
+        /// </summary>
         private void WireInternals()
         {
-            // Populate algorithm choices (text must match mapping used later)
             cboBoxSchedulingAlgorithm.Items.Clear();
-            // Add placeholder as first item so UI starts disabled until user selects a real algorithm
             cboBoxSchedulingAlgorithm.Items.Add(AlgorithmPlaceholderText);
             cboBoxSchedulingAlgorithm.Items.Add("FCFS");
             cboBoxSchedulingAlgorithm.Items.Add("SSTF");
@@ -70,16 +150,14 @@ namespace LibraryOFBabel.ControlPanel
             cboBoxSchedulingAlgorithm.Items.Add("C-SCAN");
             cboBoxSchedulingAlgorithm.Items.Add("LOOK");
             cboBoxSchedulingAlgorithm.Items.Add("C-LOOK");
+            
             cboBoxSchedulingAlgorithm.SelectedIndex = 0;
-
-            // Start with non-interactive controls disabled until a valid algorithm is chosen
+            
             UpdateControlsEnabledState(false);
 
-            // Wire numeric change events so disk size/head-start changes propagate
             nudDiskSize.ValueChanged += NudDiskSize_ValueChanged;
             nudHeadStartPos.ValueChanged += NudHeadStartPos_ValueChanged;
 
-            // Wire buttons & controls
             btnPlay.Click += (s, e) =>
             {
                 isPlaying = !isPlaying;
@@ -95,7 +173,6 @@ namespace LibraryOFBabel.ControlPanel
             cboBoxSchedulingAlgorithm.SelectedIndexChanged += (s, e) =>
             {
                 var text = cboBoxSchedulingAlgorithm.SelectedItem?.ToString() ?? string.Empty;
-                // If the placeholder is selected, keep the rest of the UI disabled and do not raise AlgorithmChanged
                 if (text == AlgorithmPlaceholderText)
                 {
                     UpdateControlsEnabledState(false);
@@ -104,7 +181,6 @@ namespace LibraryOFBabel.ControlPanel
 
                 UpdateControlsEnabledState(true);
 
-                // map text to enum (safe parsing)
                 SchedulingAlgorithm alg = SchedulingAlgorithm.FCFS;
                 if (string.Equals(text, "FCFS", StringComparison.OrdinalIgnoreCase)) alg = SchedulingAlgorithm.FCFS;
                 else if (string.Equals(text, "SSTF", StringComparison.OrdinalIgnoreCase)) alg = SchedulingAlgorithm.SSTF;
@@ -115,18 +191,18 @@ namespace LibraryOFBabel.ControlPanel
                 AlgorithmChanged?.Invoke(this, alg);
             };
 
-            // Step/Reset wiring (designer fields exist)
-            btnReset.Click += (s, e) => { ResetRequested?.Invoke(this, EventArgs.Empty); };
+            btnReset.Click += (s, e) => 
+            { 
+                ResetToInitialState();
+                
+                ResetRequested?.Invoke(this, EventArgs.Empty); 
+            };
 
-            // Add / Generate / Clear request wiring (designer fields exist)
-            // Generate random requests: raise event with configured count
             btnGenRandRequest.Click += (s, e) =>
             {
-                // allow override of count via property; callers (Form1) will handle engine/disk constraints
                 GenerateRandomRequests?.Invoke(this, RandomRequestCount);
             };
 
-            // Add request(s): parse content of the rich text box and raise AddRequests
             btnAddRequest.Click += (s, e) =>
             {
                 var list = ParseRequestsFromText(rTxtBoxRequestList.Text).ToList();
@@ -140,17 +216,14 @@ namespace LibraryOFBabel.ControlPanel
                 }
             };
 
-            // Clear requests: raise ClearRequests
             btnClearRequest.Click += (s, e) =>
             {
                 rTxtBoxRequestList.Clear();
                 ClearRequests?.Invoke(this, EventArgs.Empty);
             };
 
-            // Attempt to wire optional step-by-step UI using designer field names.
             try
             {
-                // designer checkbox name is chkBoxShowStepbyStep
                 chkBoxShowStepbyStep.CheckedChanged += (s, e) =>
                 {
                     StepByStepToggled?.Invoke(this, chkBoxShowStepbyStep.Checked);
@@ -163,39 +236,39 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Enable or disable all interactive controls except the algorithm combo box.
-        /// Used to gray out the UI until the user picks a valid algorithm.
+        /// Enables or disables interactive controls based on algorithm selection state
         /// </summary>
         private void UpdateControlsEnabledState(bool enabled)
         {
-            // Enable/disable controls that only make sense when an algorithm is selected.
             try { btnPlay.Enabled = enabled; } catch { }
             try { trkBarSimSpeed.Enabled = enabled; } catch { }
             try { btnReset.Enabled = enabled; } catch { }
             try { nudHeadStartPos.Enabled = enabled; } catch { }
             try { nudDiskSize.Enabled = enabled; } catch { }
 
-            // Designer-named add/clear buttons
             try { btnAddRequest.Enabled = enabled; } catch { }
             try { btnClearRequest.Enabled = enabled; } catch { }
 
-            // Ensure Generate Random is also disabled until an algorithm is selected
             try { btnGenRandRequest.Enabled = enabled; } catch { }
 
-            // step prev/next may be optional
             try { btnNextStep.Enabled = enabled; } catch { }
             try { btnPrevStep.Enabled = enabled; } catch { }
         }
 
+        /// <summary>
+        /// Handles disk size numeric control value changes
+        /// </summary>
         private void NudDiskSize_ValueChanged(object? sender, EventArgs e)
         {
             if (suppressValueChangedEvents) return;
 
-            // when disk size changes, update head-start max and notify listeners
             UpdateHeadStartMaximumFromDiskSize();
             DiskSizeChanged?.Invoke(this, (int)nudDiskSize.Value);
         }
 
+        /// <summary>
+        /// Handles head start position numeric control value changes
+        /// </summary>
         private void NudHeadStartPos_ValueChanged(object? sender, EventArgs e)
         {
             if (suppressValueChangedEvents) return;
@@ -203,20 +276,24 @@ namespace LibraryOFBabel.ControlPanel
             HeadStartPositionChanged?.Invoke(this, (int)nudHeadStartPos.Value);
         }
 
-        // Expose current values
+        /// <summary>
+        /// Gets the current disk size value
+        /// </summary>
         public int DiskSize => (int)nudDiskSize.Value;
+        
+        /// <summary>
+        /// Gets the current head start position value
+        /// </summary>
         public int HeadStartPosition => (int)nudHeadStartPos.Value;
 
         /// <summary>
-        /// Programmatically set the disk size shown in UI without firing DiskSizeChanged.
-        /// This also updates the head-start numeric maximum to remain valid.
+        /// Sets disk size programmatically without triggering events
         /// </summary>
         public void SetDiskSize(int size)
         {
             suppressValueChangedEvents = true;
             try
             {
-                // clamp to control limits
                 var newVal = Math.Max((int)nudDiskSize.Minimum, Math.Min((int)nudDiskSize.Maximum, size));
                 nudDiskSize.Value = newVal;
                 UpdateHeadStartMaximumFromDiskSize();
@@ -228,8 +305,7 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Programmatically set the head start position shown in UI without firing HeadStartPositionChanged.
-        /// Value will be clamped to the current maximum.
+        /// Sets head start position programmatically without triggering events
         /// </summary>
         public void SetHeadStartPosition(int pos)
         {
@@ -248,16 +324,13 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Ensure head-start numeric maximum follows disk size (max = diskSize - 1).
-        /// Also clamp current head-start value to new maximum.
+        /// Updates head start maximum to match disk size and clamps current value
         /// </summary>
         private void UpdateHeadStartMaximumFromDiskSize()
         {
-            // compute a valid maximum (disk size must be at least 1)
             int disk = Math.Max(1, (int)nudDiskSize.Value);
             int maxHead = Math.Max(0, disk - 1);
 
-            // apply without triggering change events
             suppressValueChangedEvents = true;
             try
             {
@@ -271,8 +344,7 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Replace the request textbox contents with the provided list (comma-separated).
-        /// Used to show randomly generated requests before the user clicks Add Request.
+        /// Sets the request text box content from a list of cylinder numbers
         /// </summary>
         public void SetRequestText(IEnumerable<int> requests)
         {
@@ -280,6 +352,9 @@ namespace LibraryOFBabel.ControlPanel
             else rTxtBoxRequestList.Text = string.Join(", ", requests);
         }
 
+        /// <summary>
+        /// Parses integer cylinder requests from delimited text
+        /// </summary>
         private static IEnumerable<int> ParseRequestsFromText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return Array.Empty<int>();
@@ -292,19 +367,27 @@ namespace LibraryOFBabel.ControlPanel
             return list;
         }
 
-        // helpers to set UI from external state
+        /// <summary>
+        /// Sets the play/pause state without triggering events
+        /// </summary>
         public void SetPlaying(bool playing)
         {
             isPlaying = playing;
             btnPlay.Text = isPlaying ? "Pause" : "Play";
         }
 
+        /// <summary>
+        /// Sets the speed slider value without triggering events
+        /// </summary>
         public void SetSpeed(int value)
         {
             if (value < trkBarSimSpeed.Minimum || value > trkBarSimSpeed.Maximum) return;
             trkBarSimSpeed.Value = value;
         }
 
+        /// <summary>
+        /// Sets the selected algorithm programmatically
+        /// </summary>
         public void SetAlgorithm(SchedulingAlgorithm alg)
         {
             var text = alg switch
@@ -319,19 +402,53 @@ namespace LibraryOFBabel.ControlPanel
             };
             var idx = cboBoxSchedulingAlgorithm.Items.IndexOf(text);
             if (idx >= 0) cboBoxSchedulingAlgorithm.SelectedIndex = idx;
-            // Ensure controls are enabled when setting a valid algorithm programmatically
             if (idx >= 0) UpdateControlsEnabledState(true);
         }
 
-        // Designer expects this handler to exist; keep as a no-op or add startup logic here.
-        private void ModeControl_Load(object? sender, EventArgs e)
+        /// <summary>
+        /// Resets all controls to their initial startup values
+        /// </summary>
+        public void ResetToInitialState()
         {
-            // Intentionally empty - place ModeControl initialization code here if needed.
+            suppressValueChangedEvents = true;
+            try
+            {
+                cboBoxSchedulingAlgorithm.SelectedIndex = 0;
+
+                nudDiskSize.Value = InitialDiskSize;
+                nudHeadStartPos.Value = InitialHeadStartPosition;
+
+                UpdateHeadStartMaximumFromDiskSize();
+
+                rTxtBoxRequestList.Clear();
+
+                trkBarSimSpeed.Value = InitialSpeedValue;
+
+                isPlaying = false;
+                btnPlay.Text = "Play";
+
+                try { chkBoxShowStepbyStep.Checked = false; } catch { }
+
+                UpdateControlsEnabledState(false);
+            }
+            finally
+            {
+                suppressValueChangedEvents = false;
+            }
         }
 
+        /// <summary>
+        /// Handles control load event
+        /// </summary>
+        private void ModeControl_Load(object? sender, EventArgs e)
+        {
+        }
+
+        /// <summary>
+        /// Handles request text box text changed event
+        /// </summary>
         private void rTxtBoxRequestList_TextChanged(object sender, EventArgs e)
         {
-            // could validate live, but keep it simple for now
         }
     }
 }

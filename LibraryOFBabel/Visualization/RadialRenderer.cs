@@ -9,17 +9,35 @@ using System.Collections.Generic;
 namespace LibraryOFBabel.Visualization
 {
     /// <summary>
+    /// Event args for node hover information
+    /// </summary>
+    public class NodeHoverEventArgs : EventArgs
+    {
+        public int NodeIndex { get; set; }
+        public int DistanceFromHead { get; set; }
+        public bool HasPendingRequest { get; set; }
+        public bool IsNextTarget { get; set; }
+    }
+
+    /// <summary>
     /// Lightweight renderer that exposes a SKGL control and simple scene rendering using RadialConfig + RadialLayoutEngine.
     /// Provides a small compatible surface for Form1 to host without the previous large renderer dependency.
     /// </summary>
     public sealed class RadialRenderer : IDisposable
     {
+        /// <summary>SkiaSharp OpenGL control for hardware-accelerated rendering</summary>
         private readonly SKGLControl skglControl;
+        
+        /// <summary>Timer for driving animation updates at ~60fps</summary>
         private readonly System.Windows.Forms.Timer animationTimer;
+        
+        /// <summary>Tracks whether this instance has been disposed</summary>
         private bool disposed = false;
 
+        /// <summary>Configuration settings for radial layout and rendering</summary>
         public RadialConfig Config { get; } = new RadialConfig();
 
+        /// <summary>Reference to the simulation engine driving the visualization</summary>
         private SimulationEngine? engine;
         public SimulationEngine? Engine
         {
@@ -41,70 +59,133 @@ namespace LibraryOFBabel.Visualization
             }
         }
 
+        /// <summary>Event raised when a node is clicked</summary>
+        public event EventHandler<int>? NodeClicked;
+        
+        /// <summary>Event raised when a node is hovered over</summary>
+        public event EventHandler<NodeHoverEventArgs>? NodeHovered;
+
+        /// <summary>Enables diagnostic overlays for debugging</summary>
         public bool EnableDiagnostics { get; set; } = false;
+        
+        /// <summary>Dims the visualization when true</summary>
         public bool IsDimmed { get; set; } = false;
 
-        public float PerspectivePower { get; set; } = 1.2f; // for compatibility
+        /// <summary>Power factor for perspective scaling (compatibility)</summary>
+        public float PerspectivePower { get; set; } = 1.2f;
+        
+        /// <summary>Angular offset for hexagon orientation</summary>
         public float HexOrientationOffset { get; set; } = MathF.PI / 6f;
 
+        /// <summary>Rendering mode for nodes (circle or hexagon)</summary>
         public NodeRenderMode NodeMode { get; set; } = NodeRenderMode.Hexagon;
 
+        /// <summary>Optional panel for zoom functionality</summary>
         public Control? PanelZoom { get; set; }
 
+        /// <summary>Renderer for debug overlays</summary>
         private readonly DebugOverlayRenderer debugRenderer = new DebugOverlayRenderer();
 
-        // Pointer pathfinder to handle seam-aware path computations
+        /// <summary>Pathfinder for computing seam-aware paths for pointer animation</summary>
         private readonly PointerPathfinder pointerFinder;
 
-        // Cached wall path for performance
+        /// <summary>Cached path geometry for wall rendering</summary>
         private SKPath? cachedWallPath = null;
+        
+        /// <summary>Cached node count for wall path invalidation</summary>
         private int cachedWallNodeCount = -1;
+        
+        /// <summary>Cached node size for wall path invalidation</summary>
         private float cachedWallNodeSize = -1f;
+        
+        /// <summary>Cached node ring radius for wall path invalidation</summary>
         private float cachedWallNodeRingRadius = -1f;
+        
+        /// <summary>Cached size scale for wall path invalidation</summary>
         private float cachedWallSizeScale = -1f;
+        
+        /// <summary>Cached radius scale for wall path invalidation</summary>
         private float cachedWallRadiusScale = -1f;
 
-        // LOD threshold: when node count exceeds this, render walls as a smooth circle instead of a large polyline
+        /// <summary>LOD threshold: when node count exceeds this, render walls as a smooth circle</summary>
         private const int WallPathLodThreshold = 2000;
 
-        // Pointer animation state (degrees)
+        /// <summary>Previous pointer angle in degrees for animation</summary>
         private float pointerAnglePrevDeg = 0f;
+        
+        /// <summary>Target pointer angle in degrees for animation</summary>
         private float pointerAngleTargetDeg = 0f;
+        
+        /// <summary>Current interpolated pointer angle in degrees</summary>
         private float pointerAngleCurrentDeg = 0f;
+        
+        /// <summary>Elapsed time for current pointer animation</summary>
         private float pointerAnimElapsed = 0f;
-        private float pointerAnimDuration = 0.25f; // seconds (base duration)
-        // effective duration for current transition (computed per transition)
+        
+        /// <summary>Base duration for pointer animations in seconds</summary>
+        private float pointerAnimDuration = 0.25f;
+        
+        /// <summary>Effective duration for current transition (computed per transition)</summary>
         private float pointerEffectiveDuration = 0.25f;
 
-        // Exposed control for enabling/disabling pointer animation and adjusting duration
+        /// <summary>Enables or disables pointer animation</summary>
         public bool PointerAnimationEnabled { get; set; } = true;
 
-        // multiplier applied to base duration to slow/speed animations; >1 => slower
-        public float PointerAnimationSpeedFactor { get; set; } = 2.0f; // default slower for better visibility
+        /// <summary>Multiplier applied to base duration to slow/speed animations (>1 = slower)</summary>
+        public float PointerAnimationSpeedFactor { get; set; } = 2.0f;
 
+        /// <summary>Base duration for pointer animations</summary>
         public float PointerAnimationDuration
         {
             get => pointerAnimDuration;
             set => pointerAnimDuration = Math.Max(0f, value);
         }
 
+        /// <summary>Computes effective animation duration with speed factor applied</summary>
         private float EffectivePointerAnimDurationBase => MathF.Max(0f, pointerAnimDuration * MathF.Max(0.0001f, PointerAnimationSpeedFactor));
 
-        private int lastHeadPosition = 0; // Track previous head for direction calculation
+        /// <summary>Tracks previous head position for direction calculation</summary>
+        private int lastHeadPosition = 0;
 
-        // queued per-node animation (fallback)
+        /// <summary>Queue of node indices for per-node animation fallback</summary>
         private readonly Queue<int> pointerPathQueue = new Queue<int>();
+        
+        /// <summary>Currently animating to this node index (-1 if none)</summary>
         private int currentAnimatingToIndex = -1;
-        private float perStepDuration = 0.06f; // default per-node duration (seconds)
+        
+        /// <summary>Default duration per node step in seconds</summary>
+        private float perStepDuration = 0.06f;
 
-        // fluid animation (single continuous unwrapped angle)
+        /// <summary>Uses direct unwrapped angle interpolation when true</summary>
         private bool useDirectAngleInterpolation = false;
 
+        /// <summary>Cached node positions for hit testing</summary>
+        private List<NodePos> cachedNodePositions = new List<NodePos>();
+        
+        /// <summary>Last rendered final scale for hit testing</summary>
+        private float lastRenderFinalScale = 1f;
+        
+        /// <summary>Last rendered radius scale for hit testing</summary>
+        private float lastRenderRadiusScale = 1f;
+        
+        /// <summary>Last rendered viewport width for hit testing</summary>
+        private int lastRenderWidth = 0;
+        
+        /// <summary>Last rendered viewport height for hit testing</summary>
+        private int lastRenderHeight = 0;
+
+        /// <summary>
+        /// Initializes renderer with SKGL control, animation timer, and event handlers
+        /// </summary>
         public RadialRenderer()
         {
             skglControl = new SKGLControl { Dock = DockStyle.Fill };
             skglControl.PaintSurface += OnPaintSurface;
             skglControl.Resize += (s, e) => skglControl.Invalidate();
+
+            // NEW: Wire mouse events
+            skglControl.MouseClick += OnMouseClick;
+            skglControl.MouseMove += OnMouseMove;
 
             // initialize pointer pathfinder using the shared config
             pointerFinder = new PointerPathfinder(Config);
@@ -118,6 +199,102 @@ namespace LibraryOFBabel.Visualization
             };
         }
 
+        /// <summary>
+        /// Handles mouse click events for node selection
+        /// </summary>
+        private void OnMouseClick(object? sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (NodeClicked == null) return;
+
+            int clickedNode = GetNodeIndexFromScreenPoint(e.X, e.Y);
+            if (clickedNode >= 0)
+            {
+                NodeClicked?.Invoke(this, clickedNode);
+            }
+        }
+
+        /// <summary>Timestamp of last hover event for throttling</summary>
+        private DateTime lastHoverEventTime = DateTime.MinValue;
+        
+        /// <summary>Last hovered node index for change detection</summary>
+        private int lastHoveredNode = -1;
+        
+        /// <summary>
+        /// Handles mouse move events for node hover with throttling
+        /// </summary>
+        private void OnMouseMove(object? sender, MouseEventArgs e)
+        {
+            if (NodeHovered == null) return;
+
+            // Throttle hover events to max 10 per second for performance
+            var now = DateTime.Now;
+            if ((now - lastHoverEventTime).TotalMilliseconds < 100)
+                return;
+
+            int hoveredNode = GetNodeIndexFromScreenPoint(e.X, e.Y);
+            
+            // Only fire event if node changed
+            if (hoveredNode != lastHoveredNode)
+            {
+                lastHoveredNode = hoveredNode;
+                lastHoverEventTime = now;
+
+                if (hoveredNode >= 0)
+                {
+                    var args = new NodeHoverEventArgs
+                    {
+                        NodeIndex = hoveredNode,
+                        DistanceFromHead = Math.Abs(hoveredNode - (engine?.CurrentState.HeadPosition ?? 0)),
+                        HasPendingRequest = engine?.CurrentState.PendingRequests?.Contains(hoveredNode) ?? false,
+                        IsNextTarget = engine?.NextRequest == hoveredNode
+                    };
+                    NodeHovered?.Invoke(this, args);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Converts screen coordinates to node index via hit testing
+        /// </summary>
+        private int GetNodeIndexFromScreenPoint(float screenX, float screenY)
+        {
+            if (cachedNodePositions.Count == 0 || lastRenderWidth <= 0 || lastRenderHeight <= 0)
+                return -1;
+
+            // Transform screen coords to world coords (reverse of rendering transform)
+            // Screen coords are in device pixels
+            // Rendering: Scale by finalScale, then translate to center
+            float worldX = (screenX - lastRenderWidth / 2f) / lastRenderFinalScale;
+            float worldY = (screenY - lastRenderHeight / 2f) / lastRenderFinalScale;
+
+            // Find nearest node within reasonable distance
+            float minDistSq = float.MaxValue;
+            int nearestNode = -1;
+            float clickRadius = Config.NodeSize * 2.5f; // Tolerance for clicking (world units)
+            float clickRadiusSq = clickRadius * clickRadius;
+
+            for (int i = 0; i < cachedNodePositions.Count; i++)
+            {
+                var node = cachedNodePositions[i];
+                // Node positions are already radius-scaled in cache
+                float dx = worldX - node.X;
+                float dy = worldY - node.Y;
+                float distSq = dx * dx + dy * dy;
+
+                if (distSq < clickRadiusSq && distSq < minDistSq)
+                {
+                    minDistSq = distSq;
+                    nearestNode = i;
+                }
+            }
+
+            return nearestNode;
+        }
+
+        /// <summary>
+        /// Initializes pointer angles from current engine state
+        /// </summary>
         private void InitializePointerFromEngine(SimulationState st)
         {
             if (st == null) return;
@@ -132,6 +309,9 @@ namespace LibraryOFBabel.Visualization
             lastHeadPosition = st.HeadPosition; // Initialize last position
         }
 
+        /// <summary>
+        /// Handles engine state changes to update pointer animation
+        /// </summary>
         private void Engine_StateChanged(object? sender, SimulationState st)
         {
             if (st == null) return;
@@ -180,6 +360,9 @@ namespace LibraryOFBabel.Visualization
             StartFluidAnimation(sAngle, eAngle, durationSeconds);
         }
 
+        /// <summary>
+        /// Updates animation state by advancing elapsed time and interpolating angles
+        /// </summary>
         private void UpdateAnimation(float deltaSeconds)
         {
             if (!PointerAnimationEnabled) return;
@@ -232,24 +415,39 @@ namespace LibraryOFBabel.Visualization
             pointerAngleCurrentDeg = (pointerAngleCurrentDeg % 360f + 360f) % 360f;
         }
 
+        /// <summary>
+        /// Computes shortest angular difference between two angles
+        /// </summary>
         private static float ShortestAngleDiff(float fromDeg, float toDeg)
         {
             float diff = (toDeg - fromDeg + 540f) % 360f - 180f;
             return diff;
         }
 
+        /// <summary>
+        /// Returns the underlying SKGLControl for hosting in a form
+        /// </summary>
         public Control GetVisualizationControl() => skglControl;
 
+        /// <summary>
+        /// Starts the animation timer
+        /// </summary>
         public void Start()
         {
             animationTimer.Start();
         }
 
+        /// <summary>
+        /// Stops the animation timer
+        /// </summary>
         public void Stop()
         {
             animationTimer.Stop();
         }
 
+        /// <summary>
+        /// Main paint handler that renders the complete visualization scene
+        /// </summary>
         private void OnPaintSurface(object? sender, SKPaintGLSurfaceEventArgs e)
         {
             var canvas = e.Surface.Canvas;
@@ -287,6 +485,12 @@ namespace LibraryOFBabel.Visualization
                 finalScale = MathF.Max(0.0001f, fitScale * 0.95f);
             }
 
+            // NEW: Cache transform values for hit testing
+            lastRenderFinalScale = finalScale;
+            lastRenderRadiusScale = radiusScale;
+            lastRenderWidth = info.Width;
+            lastRenderHeight = info.Height;
+
             // center origin and apply scale. Important: scale first, then translate using world units
             canvas.Save();
             canvas.Scale(finalScale);
@@ -317,6 +521,9 @@ namespace LibraryOFBabel.Visualization
             var layout = new RadialLayoutEngine(Config);
             var nodes = layout.GenerateNodePositions();
             var scaledNodes = nodes.Select(n => new NodePos(n.X * radiusScale, n.Y * radiusScale, n.AngleDegrees, n.AngleRadians)).ToList();
+
+            // NEW: Cache scaled node positions for hit testing
+            cachedNodePositions = scaledNodes;
 
             // 1) walls (pass effective scale and both scales and scaled node list)
             DrawWalls(canvas, Config, finalScale, sizeScale, radiusScale, scaledNodes);
@@ -437,10 +644,17 @@ namespace LibraryOFBabel.Visualization
                 using var dim = SKPaintFactory.CreateFillWithAlpha(new SKColor(0, 0, 0), 110);
                 canvas.DrawRect(new SKRect(0, 0, info.Width, info.Height), dim);
             }
+
+            // Cache node positions and transform info for hit testing
+            cachedNodePositions = scaledNodes;
+            lastRenderFinalScale = finalScale;
+            lastRenderRadiusScale = radiusScale;
+            lastRenderWidth = info.Width;
+            lastRenderHeight = info.Height;
         }
 
         /// <summary>
-        /// Draws a donut-shaped walkway centered at the current canvas origin using the provided configuration.
+        /// Draws donut-shaped walkway at configured radius
         /// </summary>
         public void DrawWalkway(SKCanvas canvas, RadialConfig cfg, float sizeScale, float radiusScale)
         {
@@ -458,9 +672,7 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Draws outer walls as a stroked ring immediately outside the walkway.
-        /// Supports glow and caches path; uses LOD for very large node counts.
-        /// Expects node positions in 'nodes' to already be multiplied by radiusScale.
+        /// Draws outer walls as stroked ring with optional glow and LOD optimization
         /// </summary>
         public void DrawWalls(SKCanvas canvas, RadialConfig cfg, float effectiveScale, float sizeScale, float radiusScale, List<NodePos> nodes)
         {
@@ -547,6 +759,9 @@ namespace LibraryOFBabel.Visualization
             }
         }
 
+        /// <summary>
+        /// Draws a circular node at specified position with optional label
+        /// </summary>
         public void DrawCircleNode(SKCanvas canvas, NodePos pos, RadialConfig cfg, int label, float sizeScale)
         {
             if (canvas == null || cfg == null) return;
@@ -565,6 +780,9 @@ namespace LibraryOFBabel.Visualization
             canvas.Restore();
         }
 
+        /// <summary>
+        /// Draws a hexagonal node at specified position with border and optional label
+        /// </summary>
         public void DrawHexagonNode(SKCanvas canvas, NodePos pos, RadialConfig cfg, int label, float sizeScale)
         {
             if (canvas == null || cfg == null) return;
@@ -616,8 +834,9 @@ namespace LibraryOFBabel.Visualization
             canvas.Restore();
         }
 
-        // Draw centered numeric label anchored at the node's center.
-        // nodeX/nodeY are the node's world coordinates (already scaled by radiusScale).
+        /// <summary>
+        /// Draws centered numeric label at node position with auto-sizing to fit
+        /// </summary>
         private void DrawCenteredNodeLabel(SKCanvas canvas, string text, RadialConfig cfg, float nodeX, float nodeY, float sizeScale)
         {
             if (canvas == null || cfg == null || string.IsNullOrEmpty(text)) return;
@@ -687,6 +906,9 @@ namespace LibraryOFBabel.Visualization
             canvas.Restore();
         }
 
+        /// <summary>
+        /// Draws animated pointer at specified angle with clamping to walkway bounds
+        /// </summary>
         public void DrawPointer(SKCanvas canvas, float pointerAngle, RadialConfig cfg, float sizeScale, float radiusScale)
         {
             if (canvas == null || cfg == null) return;
@@ -760,8 +982,7 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Simple zoom panel draw used by Form1.PanelZoom Paint event. Centers on the librarian/head position
-        /// and draws a small view of nearby nodes.
+        /// Simple zoom panel rendering centered on librarian position
         /// </summary>
         public void DrawZoomPanel(System.Drawing.Graphics g, int panelWidth, int panelHeight)
         {
@@ -803,6 +1024,9 @@ namespace LibraryOFBabel.Visualization
             g.FillEllipse(brushHead, zoomCx - 4, zoomCy - 4, 8, 8);
         }
 
+        /// <summary>
+        /// Disposes resources including timer, control, and cached paths
+        /// </summary>
         public void Dispose()
         {
             if (!disposed)

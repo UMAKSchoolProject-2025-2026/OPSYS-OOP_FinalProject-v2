@@ -21,7 +21,7 @@ namespace Combine
         {
             InitializeComponent();
 
-            // Preferred: direct instantiation (requires project references and correct namespaces)
+            // Preferred: direct instantiation
             TryEmbedDirect(() => new WinFormsApp4.Form1(), panelCpuHost, out cpuChildForm, CpuSchedTypeName);
             TryEmbedDirect(() => new LibraryOFBabel.Form1(), panelDiskHost, out diskChildForm, DiskSchedTypeName);
         }
@@ -31,7 +31,7 @@ namespace Combine
             // No-op: designer subscribes to this
         }
 
-        // Attempt direct instantiation; if it fails, fallback to the reflection loader
+        // Attempt direct instantiation
         private void TryEmbedDirect(Func<Form> ctor, Panel hostPanel, out Form? createdForm, string fallbackTypeName)
         {
             createdForm = null;
@@ -43,7 +43,7 @@ namespace Combine
             }
             catch
             {
-                // fallback to reflection-based loader (uses the fully-qualified name to disambiguate)
+                // fallback to reflection-based loader 
                 HostExternalForm(fallbackTypeName, hostPanel, out createdForm);
             }
         }
@@ -70,7 +70,7 @@ namespace Combine
             child.Show();
         }
 
-        // Existing reflection-based loader (keeps it as fallback)
+        // Existing reflection-based loader 
         private void HostExternalForm(string formTypeName, Panel hostPanel, out Form? createdForm)
         {
             createdForm = null;

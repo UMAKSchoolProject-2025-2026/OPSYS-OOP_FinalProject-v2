@@ -8,37 +8,84 @@ namespace LibraryOFBabel.ControlPanel
 {
     /// <summary>
     /// Displays the "upcoming requests" area: previous (top), current (center), and upcoming list (bottom).
-    /// Callers should update the panel via SetQueue or NotifyServed to reflect engine changes.
     /// </summary>
     public class UpcomingRequestsPanel : UserControl
     {
+        /// <summary>
+        /// Label displaying the last served request at the top of the panel.
+        /// </summary>
         private readonly Label lblPrevious;
+
+        /// <summary>
+        /// Label displaying the current request being processed in the center.
+        /// </summary>
         private readonly Label lblCurrent;
+
+        /// <summary>
+        /// FlowLayoutPanel containing the list of upcoming requests.
+        /// </summary>
         private readonly FlowLayoutPanel pnlUpcomingList;
+
+        /// <summary>
+        /// Header label for the upcoming requests section.
+        /// </summary>
         private readonly Label lblUpcomingHeader;
 
-        // last served value shown at the top (nullable)
+        /// <summary>
+        /// The last served request value, null if no request has been served yet.
+        /// </summary>
         private int? lastServed;
 
-        // currently targeted request (nullable)
+        /// <summary>
+        /// The currently targeted request, null if idle.
+        /// </summary>
         private int? currentRequest;
 
-        // pending upcoming requests in arrival order (excluding current)
+        /// <summary>
+        /// List of pending upcoming requests in arrival order, excluding the current request.
+        /// </summary>
         private List<int> upcoming = new List<int>();
 
-        // how many upcoming items to show by default
+        /// <summary>
+        /// Maximum number of upcoming items to display in the list.
+        /// </summary>
         public int MaxUpcomingToShow { get; set; } = 8;
 
+        /// <summary>
+        /// Timer for controlling the slide animation when requests are served.
+        /// </summary>
         private System.Windows.Forms.Timer? animTimer;
-        private float animProgress = 1f; // 0..1, 1 means no active animation
+
+        /// <summary>
+        /// Current animation progress from 0 (start) to 1 (complete).
+        /// </summary>
+        private float animProgress = 1f;
+
+        /// <summary>
+        /// Duration of the slide animation in milliseconds.
+        /// </summary>
         private const int AnimMs = 220;
+
+        /// <summary>
+        /// Starting Y position of the previous label before animation.
+        /// </summary>
         private int animFromYPrev;
+
+        /// <summary>
+        /// Starting Y position of the current label before animation.
+        /// </summary>
         private int animFromYCurrent;
+
+        /// <summary>
+        /// Starting Y position of the upcoming list panel before animation.
+        /// </summary>
         private int animFromYList;
 
+        /// <summary>
+        /// Initializes a new instance of the UpcomingRequestsPanel with default layout and styling.
+        /// </summary>
         public UpcomingRequestsPanel()
         {
-            // layout: vertical stack: previous (small), current (large, centered), upcoming header + scrollable list
             this.BackColor = SystemColors.Control;
 
             lblPrevious = new Label()
@@ -82,13 +129,11 @@ namespace LibraryOFBabel.ControlPanel
                 Padding = new Padding(4),
             };
 
-            // Add in reverse so top is at the top
             Controls.Add(pnlUpcomingList);
             Controls.Add(lblUpcomingHeader);
             Controls.Add(lblCurrent);
             Controls.Add(lblPrevious);
 
-            // default size
             this.Size = new Size(200, 300);
 
             animTimer = new System.Windows.Forms.Timer { Interval = 16 };
@@ -96,10 +141,11 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Replace the queue display. currentRequest is shown in the middle, upcomingRequests are listed below (in arrival order).
-        /// lastServed will be shown at the top (may be null).
-        /// This method is safe to call from any thread.
+        /// Updates the queue display with new data. Thread-safe method that can be called from any thread.
         /// </summary>
+        /// <param name="upcomingRequests">Collection of upcoming requests in arrival order.</param>
+        /// <param name="currentRequest">The request currently being processed, or null if idle.</param>
+        /// <param name="lastServed">The last served request value, or null if none.</param>
         public void SetQueue(IEnumerable<int>? upcomingRequests, int? currentRequest, int? lastServed = null)
         {
             if (this.InvokeRequired)
@@ -116,9 +162,10 @@ namespace LibraryOFBabel.ControlPanel
         }
 
         /// <summary>
-        /// Call when a request was served. Moves the current into previous and advances the queue.
-        /// The caller should typically pass the value that was just served and the new pending list.
+        /// Notifies the panel that a request was served, triggering a slide animation and updating the queue.
         /// </summary>
+        /// <param name="servedValue">The value of the request that was just served.</param>
+        /// <param name="newPending">Collection of new pending requests after serving.</param>
         public void NotifyServed(int servedValue, IEnumerable<int>? newPending)
         {
             if (this.InvokeRequired)
@@ -147,6 +194,9 @@ namespace LibraryOFBabel.ControlPanel
             // ensure visuals reflect the new data at end of animation
         }
 
+        /// <summary>
+        /// Handles the animation tick event, updating control positions with eased motion.
+        /// </summary>
         private void AnimateTick()
         {
             // simple linear animation
@@ -173,6 +223,9 @@ namespace LibraryOFBabel.ControlPanel
             }
         }
 
+        /// <summary>
+        /// Refreshes the visual display of all labels and the upcoming list based on current data.
+        /// </summary>
         private void UpdateVisuals()
         {
             lblPrevious.Text = lastServed.HasValue ? $"Last: {lastServed.Value}" : string.Empty;
@@ -207,6 +260,12 @@ namespace LibraryOFBabel.ControlPanel
             pnlUpcomingList.ResumeLayout();
         }
 
+        /// <summary>
+        /// Creates a label control for displaying an item in the upcoming list.
+        /// </summary>
+        /// <param name="text">The text to display in the label.</param>
+        /// <param name="subdued">Whether to style the label with subdued colors for secondary information.</param>
+        /// <returns>A configured Label control ready to be added to the panel.</returns>
         private Control CreateUpcomingItem(string text, bool subdued)
         {
             var lbl = new Label()

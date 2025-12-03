@@ -12,28 +12,51 @@ namespace LibraryOFBabel
 {
     public partial class Form1 : Form
     {
+        /// <summary>Handles the radial disk visualization rendering</summary>
         private RadialRenderer? renderer;
+        
+        /// <summary>Manages the lifecycle of control panels in the host container</summary>
         private ControlManager? controlManager;
+        
+        /// <summary>Shared tooltip instance for displaying contextual information</summary>
         private ToolTip? sharedToolTip;
+        
+        /// <summary>Core simulation engine managing disk scheduling logic</summary>
         private SimulationEngine? engine;
+        
+        /// <summary>Timer driving simulation update loop at 60Hz</summary>
         private System.Windows.Forms.Timer? simulationUpdateTimer;
+        
+        /// <summary>Tracks elapsed time for simulation stepping calculations</summary>
         private Stopwatch? simulationStopwatch;
+        
+        /// <summary>Last recorded simulation time in seconds for delta calculation</summary>
         private double lastSimulationTime = 0.0;
-        private double simulationSpeedMultiplier = 1.0; // mapped from trackbar
+        
+        /// <summary>Speed multiplier derived from UI trackbar (1.0 = normal speed)</summary>
+        private double simulationSpeedMultiplier = 1.0;
+        
+        /// <summary>Accumulates fractional time toward next simulation step</summary>
         private double simulationAccumulator = 0.0;
-        // base step rate (steps/sec) when multiplier == 1
-        // Set so default behavior is ~1 node per 1.5s -> 1/1.5 = 0.6666667 steps/sec
+        
+        /// <summary>Base simulation rate in steps per second when multiplier is 1.0 (~1 node per 1.5s)</summary>
         private const double StepsPerSecondBase = 0.6666666666667;
 
-        // keep references to engine event handlers so we can unsubscribe on shutdown
+        /// <summary>Event handlers for engine state/statistics changes</summary>
         private EventHandler<SimulationState>? engineStateChangedHandler;
         private EventHandler<SimulationStats>? engineStatsChangedHandler;
 
-        private int? plannedStepTarget = null; // planned per-step animation target
+        /// <summary>Target node index for the current animation step</summary>
+        private int? plannedStepTarget = null;
 
-        // NEW: when false (default) play/pause will NOT drive MiniGraph/Upcoming notifications or pointer animation.
-        // Set to true if you want the mini-graph/upcoming panel and pointer animation to follow playback again.
-        private bool miniGraphFollowPlayback = false;
+        /// <summary>Controls whether play/pause drives mini-graph and pointer animation updates</summary>
+        private bool miniGraphFollowPlayback = true;
+
+        /// <summary>Provides context menu and enhanced interactivity features</summary>
+        private InteractivityEnhancements? interactivityEnhancements;
+        
+        /// <summary>Initial head position for visualization reference (fixed at simulation start)</summary>
+        private int visualizationStartingHeadPosition = 0;
 
         public Form1()
         {
@@ -41,37 +64,358 @@ namespace LibraryOFBabel
             InitializeVisualization();
             InitializeControlHost();
             InitializeSimulationEngine();
+            InitializeInteractivityFeatures();
         }
 
+        /// <summary>
+        /// Sets up context menu and keyboard shortcuts for enhanced user interaction
+        /// </summary>
+        private void InitializeInteractivityFeatures()
+        {
+            try
+            {
+                interactivityEnhancements = new InteractivityEnhancements(this, renderer, engine);
+                interactivityEnhancements.Initialize();
+
+                this.KeyPreview = true;
+                this.KeyDown += Form1_KeyDown;
+            }
+            catch
+            {
+                // Continue without enhanced interactivity if initialization fails
+            }
+        }
+
+        /// <summary>
+        /// Handles keyboard shortcuts for simulation control (Space, Arrow keys, R, Delete, 1-6, F1, +/-)
+        /// </summary>
+        private void Form1_KeyDown(object? sender, KeyEventArgs e)
+        {
+            try
+            {
+                var modeCtrl = controlManager?.GetInstance("mode") as ModeControl;
+                if (modeCtrl == null) return;
+
+                // Space - Play/Pause
+                if (e.KeyCode == Keys.Space && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    bool isPlaying = simulationUpdateTimer?.Enabled ?? false;
+                    if (isPlaying)
+                        PauseSimulationUpdates();
+                    else
+                        StartSimulationUpdates();
+                    modeCtrl.SetPlaying(!isPlaying);
+                    return;
+                }
+
+                // Right Arrow - Step Forward
+                if (e.KeyCode == Keys.Right && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    engine?.Step();
+                    UpdateStatsInUI();
+                    ShowStatusMessage("➡️ Step Forward", 1000);
+                    return;
+                }
+
+                // R - Reset
+                if (e.KeyCode == Keys.R && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    int headStartPos = modeCtrl.HeadStartPosition;
+                    engine?.Reset(headStartPos);
+                    var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                    statsCtrl?.ClearPersistedDiagram();
+                    statsCtrl?.StopProgressiveDrawing();
+                    statsCtrl?.ForcePredictionRefresh();
+                    UpdateStatsInUI();
+                    ShowStatusMessage("🔄 Reset Simulation", 1000);
+                    return;
+                }
+
+                // Delete - Clear Requests
+                if (e.KeyCode == Keys.Delete && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    engine?.ClearRequests();
+                    UpdateStatsInUI();
+                    ShowStatusMessage("🗑️ Cleared All Requests", 1000);
+                    return;
+                }
+
+                // 1-6 - Quick switch algorithms
+                if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D6 && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    
+                    var algorithms = new[] 
+                    { 
+                        SchedulingAlgorithm.FCFS, 
+                        SchedulingAlgorithm.SSTF, 
+                        SchedulingAlgorithm.SCAN, 
+                        SchedulingAlgorithm.CSCAN, 
+                        SchedulingAlgorithm.LOOK, 
+                        SchedulingAlgorithm.CLOOK 
+                    };
+
+                    int index = e.KeyCode - Keys.D1;
+                    if (index >= 0 && index < algorithms.Length)
+                    {
+                        engine?.ChangeAlgorithm(algorithms[index]);
+                        modeCtrl.SetAlgorithm(algorithms[index]);
+                        
+                        var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                        statsCtrl?.ForcePredictionRefresh();
+                        UpdateStatsInUI();
+                        
+                        ShowStatusMessage($"📋 Switched to {algorithms[index]}", 1500);
+                    }
+                    return;
+                }
+
+                // F1 - Show Help
+                if (e.KeyCode == Keys.F1)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    ShowKeyboardHelp();
+                    return;
+                }
+
+                // Plus/Minus - Speed control
+                if ((e.KeyCode == Keys.Oemplus || e.KeyCode == Keys.Add) && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    AdjustSpeed(increase: true, modeCtrl);
+                    return;
+                }
+
+                if ((e.KeyCode == Keys.OemMinus || e.KeyCode == Keys.Subtract) && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    AdjustSpeed(increase: false, modeCtrl);
+                    return;
+                }
+            }
+            catch
+            {
+                // Silently ignore keyboard errors
+            }
+        }
+
+        /// <summary>
+        /// Adjusts simulation speed via trackbar control
+        /// </summary>
+        private void AdjustSpeed(bool increase, ModeControl modeCtrl)
+        {
+            try
+            {
+                var trackbar = modeCtrl.Controls.OfType<TrackBar>().FirstOrDefault();
+                if (trackbar != null)
+                {
+                    int step = (trackbar.Maximum - trackbar.Minimum) / 10;
+                    int newValue = trackbar.Value + (increase ? step : -step);
+                    newValue = Math.Max(trackbar.Minimum, Math.Min(trackbar.Maximum, newValue));
+                    
+                    if (newValue != trackbar.Value)
+                    {
+                        trackbar.Value = newValue;
+                        ShowStatusMessage(increase ? "⏩ Speed Increased" : "⏪ Speed Decreased", 1000);
+                      }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Displays help dialog with keyboard shortcuts and mouse controls
+        /// </summary>
+        private void ShowKeyboardHelp()
+        {
+            string help = @"⌨️ Keyboard Shortcuts
+
+Basic Controls:
+  Space       - Play / Pause simulation
+  →           - Step forward (next request)
+  R           - Reset simulation
+  Delete      - Clear all requests
+
+Speed Control:
+  + or =      - Increase speed
+  - or _      - Decrease speed
+
+Quick Algorithm Switch:
+  1           - FCFS
+  2           - SSTF
+  3           - SCAN
+  4           - C-SCAN
+  5           - LOOK
+  6           - C-LOOK
+
+Help:
+  F1          - Show this help
+
+🖱️ Mouse Controls:
+  Left Click      - Add request at track
+  Right Click     - Context menu (soon!)
+  Hover           - Show track information
+
+💡 Tip: Try different algorithms to compare efficiency!";
+
+            MessageBox.Show(help, "Keyboard Shortcuts & Tips", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Sets up the radial visualization renderer and wires node interaction events
+        /// </summary>
         private void InitializeVisualization()
         {
             renderer = new RadialRenderer();
-
-            // Enable diagnostics optionally
             renderer.EnableDiagnostics = false;
 
-            // add renderer control to visualizer panel and send it to back so overlay panels stay visible
             var vis = renderer.GetVisualizationControl();
             vis.Dock = DockStyle.Fill;
             panelVisualizer.Controls.Add(vis);
             try { vis.SendToBack(); } catch { }
 
-            // ensure the compact mini-graph and its label remain visible above the renderer
             try
             {
                 pnlMiniGraph?.BringToFront();
             }
             catch { }
 
+            renderer.NodeClicked += OnNodeClicked;
+            renderer.NodeHovered += OnNodeHovered;
             renderer.Start();
 
-            // single form-closing handler to dispose owned resources
             this.FormClosing += OnFormClosing;
         }
 
+        /// <summary>
+        /// Handles node click events to add requests at clicked track positions
+        /// </summary>
+        private void OnNodeClicked(object? sender, int nodeIndex)
+        {
+            if (engine == null) return;
+
+            try
+            {
+                engine.EnqueueRequest(nodeIndex);
+
+                var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                statsCtrl?.ForcePredictionRefresh();
+                UpdateStatsInUI();
+
+                if (statsCtrl != null)
+                {
+                    var st = engine.CurrentState;
+                    statsCtrl.SetDiagramData(st.PendingRequests, visualizationStartingHeadPosition, st.DiskSize);
+                    statsCtrl.SetDiagramProgress(1f);
+                }
+
+                ShowStatusMessage($"✓ Added request at track {nodeIndex}", 2000);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Error adding request: {ex.Message}", "Error", 
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>
+        /// Handles node hover events to display informative tooltips
+        /// </summary>
+        private void OnNodeHovered(object? sender, NodeHoverEventArgs args)
+        {
+            if (sharedToolTip == null) return;
+
+            try
+            {
+                string status = args.HasPendingRequest ? "PENDING" : "Empty";
+                if (args.IsNextTarget) status = "NEXT TARGET";
+
+                string tooltipText = $"Track: {args.NodeIndex}\n" +
+                                   $"Distance from head: {args.DistanceFromHead}\n" +
+                                   $"Status: {status}";
+
+                if (args.HasPendingRequest && engine?.CurrentState != null)
+                {
+                    int count = engine.CurrentState.PendingRequests.Count(r => r == args.NodeIndex);
+                    if (count > 1)
+                        tooltipText += $"\nRequests: {count}";
+                }
+
+                var control = renderer?.GetVisualizationControl();
+                if (control != null)
+                {
+                    var mousePos = control.PointToClient(Cursor.Position);
+                    sharedToolTip.Show(tooltipText, control, mousePos.X + 15, mousePos.Y + 15, 2000);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Timer for auto-hiding status messages</summary>
+        private System.Windows.Forms.Timer? statusMessageTimer;
+        
+        /// <summary>Label displaying temporary status notifications</summary>
+        private Label? statusMessageLabel;
+
+        /// <summary>
+        /// Displays a temporary status message at the top center of the form
+        /// </summary>
+        private void ShowStatusMessage(string message, int durationMs = 2000)
+        {
+            try
+            {
+                if (statusMessageLabel == null)
+                {
+                    statusMessageLabel = new Label
+                    {
+                        AutoSize = true,
+                        BackColor = Color.FromArgb(230, 255, 230),
+                        ForeColor = Color.DarkGreen,
+                        Font = new Font(Font.FontFamily, 10, FontStyle.Bold),
+                        Padding = new Padding(10, 5, 10, 5),
+                        BorderStyle = BorderStyle.FixedSingle,
+                        Visible = false
+                    };
+                    this.Controls.Add(statusMessageLabel);
+                    statusMessageLabel.BringToFront();
+                }
+
+                statusMessageLabel.Text = message;
+                statusMessageLabel.Left = (this.ClientSize.Width - statusMessageLabel.Width) / 2;
+                statusMessageLabel.Top = 10;
+                statusMessageLabel.Visible = true;
+
+                statusMessageTimer?.Stop();
+                statusMessageTimer?.Dispose();
+                statusMessageTimer = new System.Windows.Forms.Timer { Interval = durationMs };
+                statusMessageTimer.Tick += (s, e) =>
+                {
+                    if (statusMessageLabel != null)
+                        statusMessageLabel.Visible = false;
+                    statusMessageTimer?.Stop();
+                };
+                statusMessageTimer.Start();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Initializes control panels (Mode, Statistics) and wires their events to the simulation engine
+        /// </summary>
         private void InitializeControlHost()
         {
-            // create a single shared tooltip to reuse across controls
             sharedToolTip = new ToolTip
             {
                 AutoPopDelay = 5000,
@@ -82,14 +426,12 @@ namespace LibraryOFBabel
 
             controlManager = new ControlManager(panelControlsHost, sharedToolTip);
 
-            // instantiate your existing controls and register them with the manager
             var mode = new ModeControl();
             var stats = new StasticsAndInfo();
 
             controlManager.RegisterControl("mode", mode, takeOwnership: true);
             controlManager.RegisterControl("stats", stats, takeOwnership: true);
 
-            // instantiate MiniGraphControl inside the designer panel and wire it to the stats control
             try
             {
                 var mini = new MiniGraphControl()
@@ -102,12 +444,10 @@ namespace LibraryOFBabel
             }
             catch { }
 
+            visualizationStartingHeadPosition = mode.HeadStartPosition;
 
-            // ensure the stats diagram initially reflects the nudHeadStartPos value
-            // (before the engine has emitted any state). This uses the ModeControl API
-            // to read the numeric up-down value and shows a diagram column for it.
-            stats.SetDiagramData(Enumerable.Empty<int>(), mode.HeadStartPosition, mode.DiskSize);
-            // ensure static mini-graph shows full prediction (none yet) => fully revealed
+            stats.SetDiagramData(Enumerable.Empty<int>(), visualizationStartingHeadPosition, mode.DiskSize);
+            
             try
             {
                 var statsInit = controlManager.GetInstance("stats") as StasticsAndInfo;
@@ -115,14 +455,12 @@ namespace LibraryOFBabel
             }
             catch { }
 
-            // set initial pointer animation duration based on the mode speed control (if available)
             try
             {
                 var tb = mode.Controls.OfType<TrackBar>().FirstOrDefault();
                 var speedInit = tb?.Value ?? 5;
                 if (renderer != null && tb != null)
                 {
-                    // compute mapped multiplier and duration using same logic as runtime
                     int min = tb.Minimum;
                     int max = tb.Maximum;
                     if (speedInit == min)
@@ -132,14 +470,12 @@ namespace LibraryOFBabel
                     }
                     else
                     {
-                        // map slider -> multiplier: right = fastest
-                        const double MaxMultiplier = 20.0; // tunable
+                        const double MaxMultiplier = 20.0;
                         double f = (speedInit - min) / (double)Math.Max(1, (max - min));
                         simulationSpeedMultiplier = 1.0 + f * (MaxMultiplier - 1.0);
                         renderer.PointerAnimationEnabled = true;
                     }
 
-                    // pointer animation duration derived from step timing (smaller duration = faster motion)
                     var dur = simulationSpeedMultiplier > 0.0
                         ? 1.0f / (float)(Math.Max(0.001, StepsPerSecondBase * simulationSpeedMultiplier))
                         : 1.0f;
@@ -148,40 +484,111 @@ namespace LibraryOFBabel
             }
             catch { }
 
-            // wire menu items to swap controls (this does not affect the SKGLControl)
             modeControlToolStripMenuItem.Click += (s, e) => controlManager.Show("mode");
             statsAndInfoToolStripMenuItem.Click += (s, e) => controlManager.Show("stats");
 
-            // show default
             controlManager.Show("mode");
 
-            // wire data events from mode control
             mode.AddRequests += (s, list) =>
             {
                 if (engine == null) return;
                 var arr = list.ToList();
                 engine.EnqueueRequests(arr);
-                // update UI
-                UpdateStatsInUI();
-                // update the diagram with the new pending requests
+                
                 var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                statsCtrl?.SetDiagramData(engine.CurrentState.PendingRequests, engine.CurrentState.HeadPosition, engine.CurrentState.DiskSize);
+                statsCtrl?.ForcePredictionRefresh();
+                
+                UpdateStatsInUI();
+                statsCtrl?.SetDiagramData(engine.CurrentState.PendingRequests, visualizationStartingHeadPosition, engine.CurrentState.DiskSize);
                 statsCtrl?.SetDiagramProgress(1f);
-                // inform user
                 MessageBox.Show(this, $"Added {arr.Count} request(s)", "Requests Added", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
+            
+            mode.GenerateRandomRequests += (s, count) =>
+            {
+                if (engine == null) return;
+                var rand = new Random();
+                var disk = Math.Max(1, engine.CurrentState.DiskSize);
+                var gen = Enumerable.Range(0, count).Select(_ => rand.Next(0, disk)).ToList();
+                mode.SetRequestText(gen);
+                MessageBox.Show(this, $"Generated {gen.Count} random request(s). Review and click 'Add Request' to enqueue.", "Random Requests Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
 
-            // wire optional step-by-step events (these will only fire if ModeControl has the named controls wired)
+            mode.ClearRequests += (s, e) =>
+            {
+                engine?.ClearRequests();
+                UpdateStatsInUI();
+
+                try
+                {
+                    var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
+                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
+                    {
+                        mini.ClearServedSequence();
+                    }
+                }
+                catch { }
+            };
+
+            mode.DiskSizeChanged += (s, newSize) =>
+            {
+                if (engine == null) return;
+                engine.ChangeDiskSize(newSize);
+                if (renderer != null)
+                {
+                    renderer.Config.NodeCount = newSize;
+                    renderer.Config.Recalculate();
+                }
+                UpdateStatsInUI();
+            };
+
+            mode.HeadStartPositionChanged += (s, pos) =>
+            {
+                if (engine == null) return;
+                
+                visualizationStartingHeadPosition = pos;
+                engine.Reset(pos);
+                UpdateStatsInUI();
+
+                try
+                {
+                    var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
+                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
+                    {
+                        mini.ClearServedSequence();
+                        statsCtrl.SetDiagramData(engine.CurrentState.PendingRequests, visualizationStartingHeadPosition, engine.CurrentState.DiskSize);
+                        statsCtrl.SetDiagramProgress(1f);
+                    }
+                }
+                catch { }
+            };
+
             mode.StepByStepToggled += (s, enabled) =>
             {
-                // When step-by-step mode is enabled, pause the simulation and prevent playback-driven mini-graph updates.
-                miniGraphFollowPlayback = !enabled; // playback should NOT drive mini-graph when step-by-step enabled
+                miniGraphFollowPlayback = !enabled;
 
-                // Force pause and set UI to paused state so Play/Pause is consistent
                 if (enabled)
                 {
                     try { PauseSimulationUpdates(); } catch { }
                     try { mode.SetPlaying(false); } catch { }
+                    
+                    var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                    statsCtrl?.StartProgressiveDrawing();
+                    
+                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
+                    {
+                        mini.ClearServedSequence();
+                    }
+                }
+                else
+                {
+                    var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                    statsCtrl?.StopProgressiveDrawing();
+                }
+
+                if (engine != null)
+                {
+                    engine.EnableStepRecording(enabled);
                 }
 
                 try
@@ -189,7 +596,6 @@ namespace LibraryOFBabel
                     if (renderer != null)
                     {
                         renderer.PointerAnimationEnabled = !enabled;
-                        // keep visualization visible (don't forcibly dim) but when stepping the renderer should not auto-animate pointer.
                         renderer.IsDimmed = false;
                     }
                 }
@@ -198,29 +604,64 @@ namespace LibraryOFBabel
                 try
                 {
                     var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    // forward step-by-step mode to mini-graph if present
                     if (statsCtrl?.MiniGraphPanel is MiniGraphControl mgc)
                     {
                         mgc.EnableStepByStep(enabled);
                     }
+                    statsCtrl?.SetStepByStepMode(enabled);
                 }
                 catch { }
+                
+                UpdateStepNavigationButtons();
             };
 
             mode.StepNextRequested += (s, e) =>
             {
-                // In step-by-step mode, perform a single simulation step immediately and update UI/mini-graph.
                 try
                 {
                     if (engine == null) return;
 
-                    // capture pending before step to compute served value (multiset diff)
+                    if (engine.CanNavigateForward)
+                    {
+                        engine.StepForward();
+                        UpdateStatsInUI();
+                        UpdateStepNavigationButtons();
+                        
+                        var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
+                        if (statsCtrl != null)
+                        {
+                            var state = engine.CurrentState;
+                            
+                            statsCtrl.SetDiagramData(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
+                            statsCtrl.SetDiagramProgress(1f);
+                            
+                            if (statsCtrl.MiniGraphPanel is MiniGraphControl mini)
+                            {
+                                mini.ClearServedSequence();
+                                
+                                var recorder = engine.StepRecorder;
+                                if (recorder != null && recorder.CurrentStepIndex >= 0)
+                                {
+                                    for (int i = 1; i <= recorder.CurrentStepIndex; i++)
+                                    {
+                                        var step = recorder.GetStepAtIndex(i);
+                                        if (step != null && step.ServedRequest.HasValue)
+                                        {
+                                            mini.NotifyServed(step.ServedRequest.Value);
+                                        }
+                                    }
+                                }
+                                
+                                mini.EnsureAxis(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
+                            }
+                        }
+                        
+                        ShowStatusMessage($"➡️ Navigated to step {engine.StepRecorder.CurrentStepIndex + 1}/{engine.StepRecorder.TotalSteps}", 1500);
+                        return;
+                    }
+
                     var pendingBefore = engine.CurrentState.PendingRequests.ToList();
-
-                    // perform a single step synchronously
                     bool served = engine.Step();
-
-                    // capture pending after step
                     var pendingAfter = engine.CurrentState.PendingRequests.ToList();
 
                     int? servedValue = null;
@@ -246,125 +687,113 @@ namespace LibraryOFBabel
                         }
                     }
 
-                    // notify upcoming panel and mini-graph explicitly (we are not relying on playback-driven notifications)
-                    var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    var upcomingPanel = statsCtrl?.UpcomingPanel;
-                    var mini = statsCtrl?.MiniGraphPanel as MiniGraphControl;
+                    var statsCtrlNext = controlManager.GetInstance("stats") as StasticsAndInfo;
+                    var upcomingPanel = statsCtrlNext?.UpcomingPanel;
+                    var miniNext = statsCtrlNext?.MiniGraphPanel as MiniGraphControl;
 
                     if (served)
                     {
-                        // Prefer the detected served value; fall back to first-before if detection failed
                         int notifyVal = servedValue ?? pendingBefore.FirstOrDefault();
                         try { upcomingPanel?.NotifyServed(notifyVal, engine.CurrentState.PendingRequests); } catch { }
-                        try { mini?.NotifyServed(notifyVal); } catch { }
+                        try { miniNext?.NotifyServed(notifyVal); } catch { }
+                        
+                        try 
+                        {
+                            var state = engine.CurrentState;
+                            statsCtrlNext?.SetDiagramData(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
+                            statsCtrlNext?.SetDiagramProgress(1f);
+                            miniNext?.EnsureAxis(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
+                        } 
+                        catch { }
                     }
 
-                    // refresh UI
                     UpdateStatsInUI();
+                    UpdateStepNavigationButtons();
                 }
                 catch { }
             };
 
             mode.StepPrevRequested += (s, e) =>
             {
-                // Prev step cannot roll back engine state (no undo). Instead, move the mini-graph visualization one step backwards.
                 try
                 {
-                    var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mgc)
+                    if (engine == null) return;
+
+                    if (!engine.CanNavigateBack)
                     {
-                        mgc.PrevStep();
+                        ShowStatusMessage("⚠️ Cannot go back further", 1000);
+                        return;
                     }
 
-                    // refresh UI so panels reflect the reduced reveal
+                    engine.StepBack();
                     UpdateStatsInUI();
-                }
-                catch { }
-            };
+                    UpdateStepNavigationButtons();
 
-            mode.GenerateRandomRequests += (s, count) =>
-            {
-                if (engine == null) return;
-                var rand = new Random();
-                var disk = Math.Max(1, engine.CurrentState.DiskSize);
-                var gen = Enumerable.Range(0, count).Select(_ => rand.Next(0, disk)).ToList();
-                // show generated list in the request textbox and prompt user to click Add Request
-                mode.SetRequestText(gen);
-                MessageBox.Show(this, $"Generated {gen.Count} random request(s). Review and click 'Add Request' to enqueue.", "Random Requests Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            };
-
-            mode.ClearRequests += (s, e) =>
-            {
-                engine?.ClearRequests();
-                UpdateStatsInUI();
-
-                // also clear mini graph served dots if available
-                try
-                {
                     var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
+                    if (statsCtrl != null)
                     {
-                        mini.ClearServedSequence();
-                    }
-                }
-                catch { }
-            };
-
-            mode.DiskSizeChanged += (s, newSize) =>
-            {
-                if (engine == null) return;
-                // change engine disk size and reflect on renderer config
-                engine.ChangeDiskSize(newSize);
-                if (renderer != null)
-                {
-                    renderer.Config.NodeCount = newSize; // NodeCount == DiskSize mapping
-                    renderer.Config.Recalculate();
-                }
-                UpdateStatsInUI();
-            };
-
-            mode.HeadStartPositionChanged += (s, pos) =>
-            {
-                if (engine == null) return;
-                // set head position via Reset to ensure stats consistent
-                engine.Reset(pos);
-                UpdateStatsInUI();
-
-                // clear mini graph served sequence on head reset
-                try
-                {
-                    var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
-                    {
-                        mini.ClearServedSequence();
-                        // also set diagram head position so head marker updates
-                        statsCtrl.SetDiagramData(engine.CurrentState.PendingRequests, engine.CurrentState.HeadPosition, engine.CurrentState.DiskSize);
+                        var state = engine.CurrentState;
+                        
+                        statsCtrl.SetDiagramData(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
                         statsCtrl.SetDiagramProgress(1f);
+                        
+                        if (statsCtrl.MiniGraphPanel is MiniGraphControl mini)
+                        {
+                            mini.ClearServedSequence();
+                            
+                            var recorder = engine.StepRecorder;
+                            if (recorder != null && recorder.CurrentStepIndex >= 0)
+                            {
+                                for (int i = 1; i <= recorder.CurrentStepIndex; i++)
+                                {
+                                    var step = recorder.GetStepAtIndex(i);
+                                    if (step != null && step.ServedRequest.HasValue)
+                                    {
+                                        mini.NotifyServed(step.ServedRequest.Value);
+                                    }
+                                }
+                            }
+                            
+                            mini.EnsureAxis(state.PendingRequests, visualizationStartingHeadPosition, state.DiskSize);
+                        }
+                    }
+                    
+                    int currentIndex = engine.StepRecorder.CurrentStepIndex;
+                    if (currentIndex < 0)
+                    {
+                        ShowStatusMessage("⬅️ Returned to initial state", 1500);
+                    }
+                    else
+                    {
+                        ShowStatusMessage($"⬅️ Navigated to step {currentIndex + 1}/{engine.StepRecorder.TotalSteps}", 1500);
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    ShowStatusMessage($"⚠️ Error navigating back: {ex.Message}", 2000);
+                }
             };
 
-            // Note: ModeControl.SpeedChanged is handled in InitializeSimulationEngine so we avoid duplicate handlers here.
         }
 
+        /// <summary>
+        /// Creates the simulation engine with initial parameters and wires its events to UI controls
+        /// </summary>
         private void InitializeSimulationEngine()
         {
-            // Use the existing SimulationEngine constructor (no layerCount parameter)
             engine = new SimulationEngine(diskSize: 200, initialHead: 0, initialAlgorithm: SchedulingAlgorithm.FCFS);
+            
+            visualizationStartingHeadPosition = 0;
 
-            // attach engine to renderer so renderer can read state
             if (renderer != null) renderer.Engine = engine;
 
             if (controlManager is null) return;
 
-            // Ensure mode control is visible to wire events
             controlManager.Show("mode");
             var modeCtrl = controlManager.CurrentControl as ModeControl;
 
             if (modeCtrl != null)
             {
-                // initial speed multiplier from UI
                 var tb = modeCtrl.Controls.OfType<TrackBar>().FirstOrDefault();
                 if (tb != null)
                 {
@@ -379,16 +808,28 @@ namespace LibraryOFBabel
                     else
                     {
                         const double MaxMultiplier = 20.0;
-                        double f = (initVal - min) / (double)Math.Max(1, (max - min));
-                        simulationSpeedMultiplier = 1.0 + f * (MaxMultiplier - 1.0);
+                        double normalizedValue = (initVal - min) / (double)Math.Max(1, (max - min));
+                        simulationSpeedMultiplier = Math.Exp(normalizedValue * Math.Log(MaxMultiplier));
+                        if (simulationSpeedMultiplier < 1.0) simulationSpeedMultiplier = 1.0;
                         if (renderer != null) renderer.PointerAnimationEnabled = true;
                     }
                 }
 
                 modeCtrl.PlayToggled += (s, playing) =>
                 {
-                    if (playing) StartSimulationUpdates();
-                    else PauseSimulationUpdates();
+                    if (playing)
+                    {
+                        var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                        if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini)
+                        {
+                            mini.ClearServedSequence();
+                        }
+                        StartSimulationUpdates();
+                    }
+                    else
+                    {
+                        PauseSimulationUpdates();
+                    }
                 };
 
                 modeCtrl.SpeedChanged += (s, speed) =>
@@ -398,7 +839,6 @@ namespace LibraryOFBabel
                     int min = tb2.Minimum;
                     int max = tb2.Maximum;
 
-                    // when speed slider at minimum, disable stepping/animation
                     if (speed <= min)
                     {
                         simulationSpeedMultiplier = 0.0;
@@ -406,19 +846,16 @@ namespace LibraryOFBabel
                     }
                     else
                     {
-                        // map slider -> multiplier consistently (right = fastest)
                         const double MaxMultiplier = 20.0;
-                        double f = (speed - min) / (double)Math.Max(1, (max - min));
-                        simulationSpeedMultiplier = 1.0 + f * (MaxMultiplier - 1.0);
+                        double normalizedValue = (speed - min) / (double)Math.Max(1, (max - min));
+                        simulationSpeedMultiplier = Math.Exp(normalizedValue * Math.Log(MaxMultiplier));
+                        if (simulationSpeedMultiplier < 1.0) simulationSpeedMultiplier = 1.0;
 
-                        // pointer animation enabled when slider not at minimum
                         if (renderer != null) renderer.PointerAnimationEnabled = true;
                     }
 
-                    // update pointer animation duration to match step timing
                     if (renderer != null)
                     {
-                        // avoid division by zero; if multiplier==0 use a default long duration but animation disabled
                         var dur = simulationSpeedMultiplier > 0.0
                             ? 1.0f / (float)(Math.Max(0.001, StepsPerSecondBase * simulationSpeedMultiplier))
                             : 1.0f;
@@ -430,26 +867,24 @@ namespace LibraryOFBabel
                 {
                     if (engine == null) return;
 
-                    // Change the engine algorithm first
                     engine.ChangeAlgorithm(alg);
 
                     try
                     {
-                        // Ensure diagram host knows current pending/head/disk BEFORE recomputing stats.
-                        // This prevents SetDiagramData from wiping out the final visit order that PopulateFromState will set.
                         var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
+                        
+                        statsCtrl?.ForcePredictionRefresh();
+                        
                         if (statsCtrl != null)
                         {
                             var st = engine.CurrentState;
-                            statsCtrl.SetDiagramData(st.PendingRequests, st.HeadPosition, st.DiskSize);
+                            statsCtrl.SetDiagramData(st.PendingRequests, visualizationStartingHeadPosition, st.DiskSize);
                         }
                     }
                     catch { }
 
-                    // Now recompute statistics and predicted visit order (PopulateFromState will call SetFinalVisitOrder).
                     UpdateStatsInUI();
 
-                    // Ensure mini-graph/text shows the prediction fully
                     try
                     {
                         var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
@@ -460,32 +895,17 @@ namespace LibraryOFBabel
 
                 modeCtrl.StepRequested += (s, e) =>
                 {
-                    // step once immediately (schedules/serves according to engine semantics)
                     engine?.Step();
                     UpdateStatsInUI();
                 };
 
                 modeCtrl.ResetRequested += (s, e) =>
                 {
-                    engine?.Reset();
-                    UpdateStatsInUI();
-
-                    // clear persisted diagram in the stats control so the formula disappears on Reset
-                    var statsCtrlLocal = controlManager.GetInstance("stats") as StasticsAndInfo;
-                    statsCtrlLocal?.ClearPersistedDiagram();
-
-                    // clear mini graph served sequence as well
-                    try
-                    {
-                        if (statsCtrlLocal?.MiniGraphPanel is MiniGraphControl mini)
-                            mini.ClearServedSequence();
-                    }
-                    catch { }
+                    PerformCompleteReset(modeCtrl);
                 };
             }
 
-            // prepare simulation update timer and stopwatch
-            simulationUpdateTimer = new System.Windows.Forms.Timer { Interval = 16 }; // nominal 60Hz
+            simulationUpdateTimer = new System.Windows.Forms.Timer { Interval = 16 };
             simulationStopwatch = new Stopwatch();
 
             simulationUpdateTimer.Tick += (s, e) =>
@@ -500,40 +920,31 @@ namespace LibraryOFBabel
                     return;
                 }
 
-                // accumulate real elapsed seconds (do NOT apply multiplier here)
                 simulationAccumulator += delta;
 
-                // clamp multiplier (0 -> paused stepping)
                 double m = Math.Max(0.0, simulationSpeedMultiplier);
 
-                // compute step interval (seconds per Step)
                 double stepInterval = double.PositiveInfinity;
                 if (m > 0.0)
                 {
                     stepInterval = 1.0 / (StepsPerSecondBase * m);
                 }
 
-                // compute progress fraction toward the next step (0..1)
                 float progress = 0f;
                 if (!double.IsInfinity(stepInterval) && stepInterval > 0.0)
                 {
                     progress = (float)Math.Clamp(simulationAccumulator / stepInterval, 0.0, 1.0);
                 }
 
-                // plan per-track animation for the upcoming step (only once per interval)
                 try
                 {
-                    // only schedule pointer animation when playback-driven mini-graph is enabled
                     if (miniGraphFollowPlayback && renderer != null && renderer.PointerAnimationEnabled && engine != null && !double.IsInfinity(stepInterval) && stepInterval > 0.0)
                     {
                         var st = engine.CurrentState;
                         int head = st.HeadPosition;
                         int? next = engine.NextRequest;
-                        // schedule only when we are at the start of the interval (progress small) to avoid the case
-                        // where we schedule and immediately execute the step in the same tick.
                         if (next.HasValue && next.Value != head && plannedStepTarget == null && progress < 0.999f)
                         {
-                            // schedule animation along the full path to the chosen next request (visual only)
                             int fullTarget = Math.Clamp(next.Value, 0, st.DiskSize - 1);
                             renderer.AnimatePointerAlong(head, fullTarget, (float)stepInterval);
                             plannedStepTarget = fullTarget;
@@ -542,36 +953,27 @@ namespace LibraryOFBabel
                 }
                 catch { }
 
-                // if renderer present, update pointer visual progress between last and target
-                // only update pointer progress when playback-driven mini-graph is enabled
                 if (miniGraphFollowPlayback && renderer != null && renderer.PointerAnimationEnabled)
                 {
                     renderer.UpdatePointerProgress(progress);
                 }
 
-                // guard: don't spin forever if accumulator huge
                 int guard = 0;
                 while (!double.IsInfinity(stepInterval) && simulationAccumulator >= stepInterval && guard < 100)
                 {
-                    // capture pending list before stepping
                     var pendingBefore = engine.CurrentState.PendingRequests.ToList();
 
-                    // perform one simulation Step and detect whether a request was served
                     bool served = engine.Step();
 
-                    // after a step executes, clear planned step target so next interval can be scheduled
                     plannedStepTarget = null;
 
-                    // capture pending after step
                     var pendingAfter = engine.CurrentState.PendingRequests.ToList();
 
-                    // if a request was served, try to determine which value was removed and notify upcoming panel
                     if (served)
                     {
                         int? servedValue = null;
                         if (pendingBefore.Count > pendingAfter.Count)
                         {
-                            // compute multiset difference (handles duplicates)
                             var counts = new Dictionary<int, int>();
                             foreach (var v in pendingBefore)
                             {
@@ -586,7 +988,6 @@ namespace LibraryOFBabel
                                     else counts[v] = c2 - 1;
                                 }
                             }
-                            // the remaining key(s) are the served values; pick one
                             foreach (var kv in counts)
                             {
                                 if (kv.Value > 0) { servedValue = kv.Key; break; }
@@ -596,8 +997,6 @@ namespace LibraryOFBabel
                         var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
                         var upcomingPanel = statsCtrl?.UpcomingPanel;
 
-                        // NOTE: Only notify the upcoming/mini-graph when miniGraphFollowPlayback==true.
-                        // This severs the mini-graph from being automatically driven by Play/Pause.
                         if (miniGraphFollowPlayback)
                         {
                             if (upcomingPanel != null && servedValue.HasValue)
@@ -606,8 +1005,12 @@ namespace LibraryOFBabel
                             }
                             else if (upcomingPanel != null && !servedValue.HasValue)
                             {
-                                // fallback: signal with first-before (best-effort)
                                 upcomingPanel.NotifyServed(pendingBefore.FirstOrDefault(), engine.CurrentState.PendingRequests);
+                            }
+                            
+                            if (statsCtrl?.MiniGraphPanel is MiniGraphControl mini && servedValue.HasValue)
+                            {
+                                mini.NotifyServed(servedValue.Value);
                             }
                         }
                     }
@@ -616,41 +1019,28 @@ namespace LibraryOFBabel
                     guard++;
                 }
 
-                // update stats UI if visible (no forced control switches)
                 UpdateStatsInUI();
 
                 lastSimulationTime = now;
             };
 
-            // wire engine events to update UI
             engineStateChangedHandler = new EventHandler<SimulationState>((s, st) =>
             {
-                // update diagram live when simulation state changes
-                // var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
-                // statsCtrl?.SetDiagramData(st.PendingRequests, st.HeadPosition, st.DiskSize);
-
-                // keep ModeControl UI in sync so head-start numeric max follows disk size
                 var modeInstance = controlManager.GetInstance("mode") as ModeControl;
                 if (modeInstance != null)
                 {
-                    // update disk size shown in UI (will not re-raise DiskSizeChanged because SetDiskSize suppresses events)
                     modeInstance.SetDiskSize(st.DiskSize);
-
-                    // keep head-start value in sync with engine head (optional: useful after Reset)
-                    modeInstance.SetHeadStartPosition(st.HeadPosition);
                 }
             });
             engine.StatisticsChanged += engineStatsChangedHandler = new EventHandler<SimulationStats>((s, st) => UpdateStatsInUI());
             engine.StateChanged += engineStateChangedHandler;
 
-            // Ensure stats control has initial data and the mini-graph is rendered immediately
             try
             {
                 UpdateStatsInUI();
                 var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
                 if (statsCtrl != null && engine != null)
                 {
-                    // ensure the designer panel hosts a MiniGraphControl and wire it
                     try
                     {
                         if (pnlMiniGraph.Controls.OfType<MiniGraphControl>().FirstOrDefault() is MiniGraphControl mini)
@@ -666,25 +1056,37 @@ namespace LibraryOFBabel
                         }
                     }
                     catch { }
-                    statsCtrl.SetDiagramData(engine.CurrentState.PendingRequests, engine.CurrentState.HeadPosition, engine.CurrentState.DiskSize);
+                    statsCtrl.SetDiagramData(engine.CurrentState.PendingRequests, visualizationStartingHeadPosition, engine.CurrentState.DiskSize);
                     statsCtrl.SetDiagramProgress(1f);
                 }
             }
             catch { }
         }
 
+        /// <summary>
+        /// Starts the simulation update loop and resumes pointer animation
+        /// </summary>
         private void StartSimulationUpdates()
         {
             if (simulationUpdateTimer == null || simulationStopwatch == null) return;
             simulationAccumulator = 0.0;
             simulationStopwatch.Restart();
-            // prefer recording current stopwatch time as baseline to avoid a large first-delta
             lastSimulationTime = simulationStopwatch.Elapsed.TotalSeconds;
             simulationUpdateTimer.Start();
 
             if (renderer != null) renderer.IsDimmed = false;
+
+            try
+            {
+                var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                statsCtrl?.NotifySimulationStarted();
+            }
+            catch { }
         }
 
+        /// <summary>
+        /// Pauses the simulation update loop and dims the visualization
+        /// </summary>
         private void PauseSimulationUpdates()
         {
             try
@@ -694,30 +1096,37 @@ namespace LibraryOFBabel
             }
             catch { }
 
-            // keep renderer running but draw dim overlay
             if (renderer != null) renderer.IsDimmed = true;
+
+            try
+            {
+                var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                statsCtrl?.NotifySimulationStopped();
+            }
+            catch { }
         }
 
+        /// <summary>
+        /// Refreshes the statistics control panel with current engine state and stats
+        /// </summary>
         private void UpdateStatsInUI()
         {
             if (controlManager == null) return;
 
-            // retrieve the stats control instance (if created) without showing it
             var statsCtrl = controlManager.GetInstance("stats") as StasticsAndInfo;
             if (statsCtrl == null) return;
 
             if (engine == null) return;
 
-            // populate the stats panel with complete state + stats so algorithm-specific fields are shown
             statsCtrl.PopulateFromState(engine.CurrentState, engine.CurrentStats);
-
-            // update upcoming panel if present
             statsCtrl.UpdateUpcomingFromState(engine.CurrentState);
         }
 
+        /// <summary>
+        /// Cleans up resources when the form is closing
+        /// </summary>
         private void OnFormClosing(object? sender, FormClosingEventArgs e)
         {
-            // gracefully unsubscribe engine events and detach renderer reference
             try
             {
                 if (engine != null)
@@ -752,10 +1161,79 @@ namespace LibraryOFBabel
 
         }
 
-        // Ensure Form1_Load exists for designer wiring
+        /// <summary>
+        /// Form load event handler (intentionally empty - initialization done in constructor)
+        /// </summary>
         private void Form1_Load(object? sender, EventArgs e)
         {
-            // Intentionally left blank; initialization is performed in the constructor.
+        }
+
+        /// <summary>
+        /// Resets the entire application to its initial startup state
+        /// </summary>
+        private void PerformCompleteReset(ModeControl modeCtrl)
+        {
+            try
+            {
+                PauseSimulationUpdates();
+
+                const int InitialDiskSize = 50;
+                const int InitialHeadPosition = 0;
+                visualizationStartingHeadPosition = InitialHeadPosition;
+                
+                if (engine != null)
+                {
+                    engine.ChangeDiskSize(InitialDiskSize);
+                    engine.Reset(InitialHeadPosition);
+                    engine.ClearRequests();
+                    engine.ChangeAlgorithm(SchedulingAlgorithm.FCFS);
+                    engine.EnableStepRecording(false);
+                }
+
+                if (renderer != null)
+                {
+                    renderer.Config.NodeCount = InitialDiskSize;
+                    renderer.Config.Recalculate();
+                    renderer.IsDimmed = true;
+                    renderer.PointerAnimationEnabled = true;
+                    
+                    const double InitialSpeedMultiplier = 1.0;
+                    simulationSpeedMultiplier = InitialSpeedMultiplier;
+                    var dur = 1.0f / (float)(Math.Max(0.001, StepsPerSecondBase * simulationSpeedMultiplier));
+                    renderer.PointerAnimationDuration = dur;
+                }
+
+                var statsCtrl = controlManager?.GetInstance("stats") as StasticsAndInfo;
+                if (statsCtrl != null)
+                {
+                    statsCtrl.ClearPersistedDiagram();
+                    statsCtrl.StopProgressiveDrawing();
+                    
+                    if (statsCtrl.MiniGraphPanel is MiniGraphControl mini)
+                    {
+                        mini.ClearServedSequence();
+                    }
+                    
+                    statsCtrl.ForcePredictionRefresh();
+                    statsCtrl.SetDiagramData(Enumerable.Empty<int>(), InitialHeadPosition, InitialDiskSize);
+                    statsCtrl.SetDiagramProgress(1f);
+                }
+
+                simulationAccumulator = 0.0;
+                lastSimulationTime = 0.0;
+                plannedStepTarget = null;
+                miniGraphFollowPlayback = true;
+
+                UpdateStatsInUI();
+                UpdateStepNavigationButtons();
+
+                ShowStatusMessage("🔄 Reset to Initial State", 2000);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Error during reset: {ex.Message}", "Reset Error", 
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }

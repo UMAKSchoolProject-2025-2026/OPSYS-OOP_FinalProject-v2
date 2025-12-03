@@ -1,0 +1,280 @@
+@startuml Control_Panel_Architecture
+
+' ============================================================================
+' CONTROL PANEL - User controls, statistics, and mini-graph visualization
+' ============================================================================
+
+!define PRIMARY_COLOR #FFF3E0
+!define ACCENT_COLOR #FFE0B2
+
+skinparam classAttributeIconSize 0
+skinparam backgroundColor #FAFAFA
+skinparam class {
+    BackgroundColor PRIMARY_COLOR
+    BorderColor #EF6C00
+    ArrowColor #EF6C00
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title Control Panel & Statistics Architecture
+caption User interface controls, statistics display, and prediction visualization
+
+package "ControlPanel" {
+    
+    class ModeControl {
+        + event PlayToggled
+        + event SpeedChanged
+        + event AlgorithmChanged
+        + event StepRequested
+        + event ResetRequested
+        + event AddRequests
+        + event GenerateRandomRequests
+        + event ClearRequests
+        + event DiskSizeChanged
+        + event HeadStartPositionChanged
+        + event StepByStepToggled
+        + event StepNextRequested
+        + event StepPrevRequested
+        
+        - bool isPlaying
+        - bool suppressValueChangedEvents
+        
+        + int RandomRequestCount
+        + int DiskSize
+        + int HeadStartPosition
+        
+        + ModeControl()
+        - WireInternals() : void
+        - UpdateControlsEnabledState(bool) : void
+        - UpdateHeadStartMaximumFromDiskSize() : void
+        + SetDiskSize(int) : void
+        + SetHeadStartPosition(int) : void
+        + SetRequestText(IEnumerable<int>) : void
+        + SetPlaying(bool) : void
+        + SetSpeed(int) : void
+        + SetAlgorithm(SchedulingAlgorithm) : void
+        + ResetToInitialState() : void
+    }
+    
+    class StasticsAndInfo {
+        - UpcomingRequestsPanel? UpcomingPanel
+        - Panel? MiniGraphPanel
+        - Label? MiniServedLabel
+        - List<int> diagramRequests
+        - int diagramHeadPosition
+        - int diagramDiskSize
+        - float diagramProgress
+        - CancellationTokenSource? diagramAnimCts
+        - string? persistedDiagramText
+        - List<int>? persistedFinalRequests
+        - bool isStepByStepMode
+        - bool isSimulationActive
+        - SimulationStats? lastStats
+        
+        + UpcomingRequestsPanel? UpcomingPanel
+        + Panel? MiniGraphPanel
+        + Label? MiniServedLabel
+        
+        + StasticsAndInfo()
+        - InitializeTooltips() : void
+        + SetStepByStepMode(bool) : void
+        + NotifySimulationStarted() : void
+        + NotifySimulationStopped() : void
+        + ForcePredictionRefresh() : void
+        + SetMiniGraphHost(Panel, Label?) : void
+        + SetDiagramProgress(float) : void
+        + AnimateVisitOrderAsync(IEnumerable<int>, int, TimeSpan, CancellationToken) : Task
+        + StopDiagramAnimation() : void
+        + ClearPersistedDiagram() : void
+        + StartProgressiveDrawing() : void
+        + StopProgressiveDrawing() : void
+        + UpdateHeadPosition(int) : void
+        + UpdateTotalSeekTime(long) : void
+        + UpdateAverageSeekTime(double) : void
+        + PopulateFromState(SimulationState, SimulationStats) : void
+        + UpdateUpcomingFromState(SimulationState) : void
+        + SetDiagramData(IEnumerable<int>?, int, int, bool) : void
+        + SetFinalVisitOrder(IEnumerable<int>) : void
+        - BuildCumulativeFormulas(IList<int>) : string
+        - ComputeTotalDistance(IList<int>) : long
+        - UpdateOverrideDiagramText(SimulationStats?) : void
+    }
+    
+    class UpcomingRequestsPanel {
+        - Label lblPrevious
+        - Label lblCurrent
+        - FlowLayoutPanel pnlUpcomingList
+        - Label lblUpcomingHeader
+        - int? lastServed
+        - int? currentRequest
+        - List<int> upcoming
+        - Timer? animTimer
+        - float animProgress
+        
+        + int MaxUpcomingToShow
+        
+        + UpcomingRequestsPanel()
+        + SetQueue(IEnumerable<int>?, int?, int?) : void
+        + NotifyServed(int, IEnumerable<int>?) : void
+        - AnimateTick() : void
+        - UpdateVisuals() : void
+        - CreateUpcomingItem(string, bool) : Control
+    }
+    
+    class MiniGraphControl {
+        - List<int> axisValues
+        - int headPosition
+        - int diskSize
+        - List<int> servedSequence
+        - float diagramProgress
+        - bool stepByStepMode
+        - bool progressiveDrawing
+        - RichTextBox? formulaBox
+        - Label? servedLabel
+        
+        + RichTextBox? FormulaBox
+        + Label? ServedLabel
+        
+        + MiniGraphControl()
+        + EnsureAxis(IEnumerable<int>, int, int) : void
+        + SetDiagramData(IEnumerable<int>?, int, int, bool) : void
+        + SetDiagramProgress(float) : void
+        + NotifyServed(int) : void
+        + ClearServedSequence() : void
+        + EnableStepByStep(bool) : void
+        + StartProgressiveDrawing() : void
+        + StopProgressiveDrawing() : void
+        - RenderMiniGraph(Graphics) : void
+        - OnPaint(PaintEventArgs) : void
+    }
+}
+
+' External references
+class SimulationState {
+    + int HeadPosition
+    + IReadOnlyList<int> PendingRequests
+}
+
+class SimulationStats {
+    + long TotalSeekDistance
+    + int RequestsServed
+    + double AverageSeek
+}
+
+enum SchedulingAlgorithm {
+    FCFS
+    SSTF
+    SCAN
+    CSCAN
+    LOOK
+    CLOOK
+}
+
+class Panel {
+}
+
+class Label {
+}
+
+' Relationships
+StasticsAndInfo *-- "1" UpcomingRequestsPanel : contains
+StasticsAndInfo --> MiniGraphControl : uses
+StasticsAndInfo ..> SimulationState : displays
+StasticsAndInfo ..> SimulationStats : displays
+StasticsAndInfo --> Panel : hosts graph
+StasticsAndInfo --> Label : updates
+
+ModeControl ..> SchedulingAlgorithm : selects
+
+MiniGraphControl --> Panel : inherits from
+MiniGraphControl ..> Label : updates
+
+note top of ModeControl
+  **Configuration Control**
+  
+  User Controls:
+  • Play/Pause simulation
+  • Speed adjustment (1x-10x)
+  • Algorithm selection
+  • Disk size configuration
+  • Head start position
+  • Request queue management
+  • Step-by-step mode toggle
+  
+  Events Published:
+  • All user interactions
+  • Form1 subscribes
+  
+  Features:
+  • Input validation
+  • Control state management
+  • CSV request parsing
+  • Random generation
+end note
+
+note right of StasticsAndInfo
+  **Statistics Display & Prediction**
+  
+  Displays:
+  • Current head position
+  • Total seek distance
+  • Average seek time
+  • Requests served count
+  • Predicted complete path
+  • Formula breakdown
+  • Upcoming request queue
+  
+  Modes:
+  • Play Mode: Prediction
+  • Step Mode: Progressive
+  
+  Features:
+  • Animated diagram
+  • Real-time updates
+  • Mini-graph integration
+end note
+
+note bottom of UpcomingRequestsPanel
+  **Queue Visualization**
+  
+  Shows:
+  • Last served request
+  • Current target (animated)
+  • Next 5-7 upcoming
+  
+  Animation:
+  • Slide transition
+  • Highlight current
+  • Fade last served
+  
+  Updates:
+  • Per step/request
+  • Smooth transitions
+end note
+
+note bottom of MiniGraphControl
+  **Compact Visualization**
+  
+  Mini-graph Features:
+  • Disk axis with requests
+  • Head start position (?)
+  • Served sequence (?)
+  • Progressive animation
+  • Formula display
+  
+  Rendering:
+  • Custom GDI+ drawing
+  • Time-based progress
+  • Step-by-step support
+  
+  Auto-scaling:
+  • Fits all requests
+  • Dynamic bounds
+end note
+
+@enduml

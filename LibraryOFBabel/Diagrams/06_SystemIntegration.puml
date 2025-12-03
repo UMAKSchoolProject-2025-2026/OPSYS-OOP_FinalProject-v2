@@ -1,0 +1,200 @@
+@startuml System_Integration_Overview
+
+' ============================================================================
+' SYSTEM INTEGRATION - High-level component interaction and data flow
+' ============================================================================
+
+!define UI_COLOR #E8F5E9
+!define CORE_COLOR #FFEBEE
+!define ALGO_COLOR #E1F5FE
+!define VIZ_COLOR #E8EAF6
+!define CTRL_COLOR #FFF3E0
+
+skinparam componentStyle rectangle
+skinparam backgroundColor #FAFAFA
+skinparam component {
+    BorderColor #424242
+    ArrowColor #424242
+    FontName Arial
+}
+
+skinparam note {
+    BackgroundColor #FFFDE7
+    BorderColor #F57F17
+}
+
+title System Integration & Data Flow
+caption High-level architecture showing component interactions and event flow
+
+' Components organized by layer
+package "Presentation Layer" {
+    component [Form1\nMain Application\nOrchestrator] as Form1 UI_COLOR
+    component [ModeControl\nConfiguration UI] as ModeCtrl CTRL_COLOR
+    component [StasticsAndInfo\nDisplay & Stats] as Stats CTRL_COLOR
+    component [WelcomeDialog\nStartup Screen] as Welcome UI_COLOR
+}
+
+package "Visualization Layer" {
+    component [RadialRenderer\nOpenGL Graphics] as Renderer VIZ_COLOR
+    component [RadialLayoutEngine\nNode Positioning] as Layout VIZ_COLOR
+    component [MiniGraphControl\nCompact Viz] as MiniGraph CTRL_COLOR
+}
+
+package "Business Logic Layer" {
+    component [SimulationEngine\nCore State Machine] as Engine CORE_COLOR
+    component [SimulationStepRecorder\nHistory Manager] as Recorder CORE_COLOR
+    component [SchedulingStrategy\nAlgorithm Router] as Strategy ALGO_COLOR
+}
+
+package "Algorithm Layer" {
+    component [Real-Time Algorithms\nFCFS, SSTF, SCAN,\nLOOK] as RealTime ALGO_COLOR
+    component [Prediction Algorithms\nFCFS, SSTF, SCAN,\nLOOK, CLOOK] as Predict ALGO_COLOR
+}
+
+package "Infrastructure" {
+    component [ControlManager\nPanel Host] as CtrlMgr UI_COLOR
+    component [InteractivityEnhancements\nKeyboard & Mouse] as Interact UI_COLOR
+    component [VisualFeedbackManager\nEffects System] as Effects VIZ_COLOR
+}
+
+' Primary data flow
+Form1 --> Engine : "1. Configure &\nControl"
+Engine --> Strategy : "2. Execute\nAlgorithm"
+Strategy --> RealTime : "3. Choose\nNext Request"
+Engine --> Recorder : "4. Record\nState"
+
+Engine --> Form1 : "5. Events:\nStateChanged,\nStatisticsChanged"
+
+Form1 --> Renderer : "6. Update\nVisualization"
+Renderer --> Layout : "7. Calculate\nPositions"
+
+Form1 --> Stats : "8. Update\nStatistics"
+Stats --> Predict : "9. Predict\nPath"
+Stats --> MiniGraph : "10. Render\nMini Graph"
+
+' User input flow
+ModeCtrl --> Form1 : "Events:\nPlay, Reset,\nAlgorithm Change"
+Form1 --> ModeCtrl : "Update\nControl State"
+
+' Interactivity
+Interact --> Form1 : "Keyboard\nShortcuts"
+Renderer --> Form1 : "Mouse\nEvents"
+
+' Management
+CtrlMgr --> ModeCtrl : "Host &\nManage"
+CtrlMgr --> Stats : "Host &\nManage"
+
+Effects --> Renderer : "Visual\nFeedback"
+
+' Navigation flow
+ModeCtrl --> Engine : "Step Back/\nForward"
+Engine --> Recorder : "Navigate\nHistory"
+Recorder --> Engine : "Restore\nSnapshot"
+
+' Startup
+Welcome ..> Form1 : "Show on\nStartup"
+
+note top of "Presentation Layer"
+  **User Interface Layer**
+  
+  • Form1: Main orchestrator
+  • ModeControl: User configuration
+  • StasticsAndInfo: Data display
+  • WelcomeDialog: Onboarding
+  
+  Responsibilities:
+  • User interaction
+  • Event coordination
+  • UI updates
+  • Input validation
+end note
+
+note right of "Visualization Layer"
+  **Graphics & Rendering**
+  
+  • RadialRenderer: OpenGL rendering
+  • RadialLayoutEngine: Geometry
+  • MiniGraphControl: Compact view
+  
+  Performance:
+  • 60 FPS target
+  • GPU acceleration
+  • Cached geometry
+  • Smooth animations
+end note
+
+note bottom of "Business Logic Layer"
+  **Simulation Core**
+  
+  • SimulationEngine: State machine
+  • SimulationStepRecorder: History
+  • SchedulingStrategy: Algorithm routing
+  
+  Features:
+  • Event-driven
+  • Step navigation
+  • State snapshots
+  • Algorithm switching
+end note
+
+note left of "Algorithm Layer"
+  **Scheduling Algorithms**
+  
+  Real-Time:
+  • Step-by-step execution
+  • Dynamic next request
+  
+  Prediction:
+  • Complete path simulation
+  • Total distance calculation
+  
+  Algorithms:
+  • FCFS, SSTF, SCAN
+  • C-SCAN, LOOK, C-LOOK
+end note
+
+note as DataFlowNote
+  **Primary Data Flow**
+  
+  1. User configures via ModeControl
+  2. Form1 sends to SimulationEngine
+  3. Engine executes via Strategy
+  4. Algorithm chooses next request
+  5. Engine records state in Recorder
+  6. Engine fires events to Form1
+  7. Form1 updates Renderer
+  8. Renderer calculates layout
+  9. Form1 updates Statistics
+  10. Stats predicts full path
+  11. MiniGraph renders preview
+  
+  **Event Flow**
+  • Loose coupling via events
+  • Observer pattern
+  • Async updates
+  • Responsive UI
+end note
+
+note as InteractionNote
+  **User Interaction Paths**
+  
+  **Configuration Path:**
+  ModeControl ? Form1 ? Engine
+  
+  **Visualization Path:**
+  Engine ? Form1 ? Renderer ? Screen
+  
+  **Statistics Path:**
+  Engine ? Form1 ? Stats ? Display
+  
+  **Keyboard Shortcuts:**
+  InteractivityEnhancements ? Form1
+  
+  **Mouse Interaction:**
+  Renderer ? Form1 ? Engine
+  
+  **Step Navigation:**
+  ModeControl ? Engine ? Recorder
+end note
+
+@enduml

@@ -5,126 +5,311 @@ namespace LibraryOFBabel.Visualization
 {
     /// <summary>
     /// Configuration container for radial visualization parameters.
-    /// Changing any public parameter will trigger a recalculation of derived helper values.
+    /// Manages layout geometry, colors, scaling behavior, and derived values for the disk scheduling visualization.
+    /// Changing any public parameter automatically triggers recalculation of derived helper values.
     /// </summary>
     public sealed class RadialConfig
     {
-        // backing fields
+        #region Backing Fields
+        
+        /// <summary>
+        /// Backing field for the number of nodes around the ring.
+        /// </summary>
         private int nodeCount = 200;
+        
+        /// <summary>
+        /// Backing field for the global viewport scale applied when rendering.
+        /// </summary>
         private float viewportScale = 1.0f;
+        
+        /// <summary>
+        /// Backing field for the walkway's inner radius in world units.
+        /// </summary>
         private float walkwayInnerRadius = 100f;
+        
+        /// <summary>
+        /// Backing field for the walkway's thickness in world units.
+        /// </summary>
         private float walkwayThickness = 10f;
+        
+        /// <summary>
+        /// Backing field for the radial gap from walkway to nodes.
+        /// </summary>
         private float nodeDistanceFromWalkway = -2.5f;
-        private float nodeSize = 6f; // this will be overwritten by autoscaling when enabled
+        
+        /// <summary>
+        /// Backing field for node size (will be overwritten by autoscaling when enabled).
+        /// </summary>
+        private float nodeSize = 6f;
+        
+        /// <summary>
+        /// Backing field for pointer/head size in world units.
+        /// </summary>
         private float pointerSize = 3f;
+        
+        /// <summary>
+        /// Backing field for wall thickness between nodes.
+        /// </summary>
         private float wallThickness = 15f;
 
-        // autoscaling controls
+        #endregion
+
+        #region Autoscaling Controls
+        
+        /// <summary>
+        /// Gets or sets whether node size should be automatically scaled based on available space.
+        /// When true, NodeSize is computed to fit nodes around the ring without overlap.
+        /// </summary>
         public bool AutoScaleNodeSize { get; set; } = true;
+        
+        /// <summary>
+        /// Minimum allowed node size when autoscaling is enabled (world units).
+        /// </summary>
         public float MinNodeSize { get; set; } = 2f;
+        
+        /// <summary>
+        /// Maximum allowed node size when autoscaling is enabled (world units).
+        /// </summary>
         public float MaxNodeSize { get; set; } = 40f;
 
-        // viewport fitting controls
-        // When enabled the renderer will compute a scale so the scene fills the control.
+        #endregion
+
+        #region Viewport Fitting Controls
+        
+        /// <summary>
+        /// Gets or sets whether the renderer should automatically compute a scale to fit the scene to the viewport.
+        /// When enabled, the renderer adjusts ViewportScale per-frame to fill the control.
+        /// </summary>
         public bool AutoFitToViewport { get; set; } = true;
-        // Padding in device pixels applied when auto-fitting (keeps a margin).
+        
+        /// <summary>
+        /// Padding in device pixels applied when auto-fitting to viewport.
+        /// Creates a margin around the scene to prevent clipping at edges.
+        /// </summary>
         public float FitPaddingPixels { get; set; } = 20f;
 
-        // --- Node border configuration ---
-        // Factor applied to WallThickness to derive node border stroke width (world units).
-        // Border width = Max(NodeBorderMinWidth, WallThickness * NodeBorderWidthFactor)
+        #endregion
+
+        #region Node Border Configuration
+        
+        /// <summary>
+        /// Factor applied to WallThickness to derive node border stroke width (world units).
+        /// Border width = Max(NodeBorderMinWidth, WallThickness * NodeBorderWidthFactor).
+        /// </summary>
         public float NodeBorderWidthFactor { get; set; } = 0.15f;
-        // Minimum world-space border width
+        
+        /// <summary>
+        /// Minimum world-space border width to ensure borders remain visible.
+        /// </summary>
         public float NodeBorderMinWidth { get; set; } = 0.5f;
 
-        // --- Label configuration ---
-        // Fraction of node diameter reserved as padding for label (0..0.5). Smaller = larger text.
-        // Accepts fractional (0..1) or percentage (1..100) values (backwards-compatible).
+        #endregion
+
+        #region Label Configuration
+        
+        /// <summary>
+        /// Fraction of node diameter reserved as padding for label (0 to 0.5). Smaller values allow larger text.
+        /// Accepts fractional (0..1) or percentage (1..100) values for backwards compatibility.
+        /// </summary>
         public float NodeLabelPaddingFactor { get; set; } = 0.30f;
 
-        // Toggle labels on/off
+        /// <summary>
+        /// Gets or sets whether node labels should be displayed.
+        /// </summary>
         public bool ShowNodeLabels { get; set; } = true;
 
-        // Global multiplier applied to computed text size (world units). Use to scale labels up/down.
+        /// <summary>
+        /// Global multiplier applied to computed text size (world units).
+        /// Use to scale labels up or down uniformly.
+        /// </summary>
         public float NodeLabelScale { get; set; } = 1.0f;
 
-        // Inset factor applied to hex apothem to compute radial label offset (0..1)
+        /// <summary>
+        /// Inset factor applied to hex apothem to compute radial label offset (0 to 1).
+        /// Controls how far labels are positioned from the node center.
+        /// </summary>
         public float NodeLabelInsetFactor { get; set; } = 0f;
 
-        // Scale factor applied to single-digit labels for visual balance (0..1)
+        /// <summary>
+        /// Scale factor applied to single-digit labels for visual balance (0 to 1).
+        /// Single-digit numbers can appear too large; this factor shrinks them.
+        /// </summary>
         public float SingleDigitScaleFactor { get; set; } = 0.5f;
 
-        // Extra rotation applied to node labels (degrees). Positive = further rotate clockwise after inward rotation.
+        /// <summary>
+        /// Extra rotation applied to node labels in degrees.
+        /// Positive values rotate further clockwise after the inward rotation is applied.
+        /// </summary>
         public float NodeLabelRotationDegrees { get; set; } = 0f;
 
-        // --- Color configuration (SKColor includes alpha) ---
-        // Dark gold used for walls and node borders (opaque by default)
-        public SKColor WallAndBorderColor { get; set; } = new SKColor(184, 134, 11); // DarkGoldenrod (#B8860B)
-        // Light gold used for hexagon fill and walkway (opaque by default)
-        public SKColor WalkwayAndNodeFillColor { get; set; } = new SKColor(255, 215, 0); // Gold (#FFD700)
+        #endregion
 
-        // --- Wall glow configuration ---
+        #region Color Configuration
+        
+        /// <summary>
+        /// Dark gold color used for walls and node borders (SKColor includes alpha).
+        /// Default is DarkGoldenrod (#B8860B).
+        /// </summary>
+        public SKColor WallAndBorderColor { get; set; } = new SKColor(184, 134, 11);
+        
+        /// <summary>
+        /// Light gold color used for hexagon fill and walkway (SKColor includes alpha).
+        /// Default is Gold (#FFD700).
+        /// </summary>
+        public SKColor WalkwayAndNodeFillColor { get; set; } = new SKColor(255, 215, 0);
+
+        #endregion
+
+        #region Wall Glow Configuration
+        
+        /// <summary>
+        /// Gets or sets whether wall glow effect is enabled.
+        /// </summary>
         public bool WallGlowEnabled { get; set; } = true;
-        // Glow width in world units (how "thick" the glow is). This will be multiplied by the effective viewport scale for the blur sigma.
+        
+        /// <summary>
+        /// Glow width in world units (how "thick" the glow appears).
+        /// This is multiplied by the effective viewport scale for the blur sigma.
+        /// </summary>
         public float WallGlowWidth { get; set; } = 3f;
-        // Glow color (alpha controls intensity)
-        public SKColor WallGlowColor { get; set; } = new SKColor(255, 215, 0, 120); // Gold with alpha
+        
+        /// <summary>
+        /// Glow color with alpha controlling intensity.
+        /// Default is Gold with 120 alpha for semi-transparency.
+        /// </summary>
+        public SKColor WallGlowColor { get; set; } = new SKColor(255, 215, 0, 120);
 
-        // add these new properties into RadialConfig (near other tuning props)
+        #endregion
+
+        #region Density Scaling Configuration
+        
+        /// <summary>
+        /// Reference node count for density scaling calculations.
+        /// Visual sizes are scaled relative to this reference value.
+        /// </summary>
         public int DensityReferenceNodeCount { get; set; } = 200;
-        public float DensityScaleExponent { get; set; } = 0.5f; // 0.5 => sqrt behavior
+        
+        /// <summary>
+        /// Exponent applied in density scaling formula (0.5 gives sqrt behavior).
+        /// Controls how aggressively visuals shrink as node count increases.
+        /// </summary>
+        public float DensityScaleExponent { get; set; } = 0.5f;
+        
+        /// <summary>
+        /// Minimum density scale factor (prevents visuals from becoming too small).
+        /// </summary>
         public float DensityMinScale { get; set; } = 0.25f;
+        
+        /// <summary>
+        /// Maximum density scale factor (prevents visuals from becoming too large).
+        /// </summary>
         public float DensityMaxScale { get; set; } = 1.0f;
 
-        // --- Radius / layout scaling (separate from visual density scaling) ---
-        // Use to compress the ring radius as node count increases so walkway/walls move inward.
+        #endregion
+
+        #region Radius Scaling Configuration
+        
+        /// <summary>
+        /// Reference node count for radius/layout scaling calculations.
+        /// Ring radii are scaled relative to this reference value (separate from visual density).
+        /// </summary>
         public int RadiusReferenceNodeCount { get; set; } = 200;
+        
+        /// <summary>
+        /// Exponent applied in radius scaling formula (0.5 gives sqrt behavior).
+        /// Controls how much the ring compresses inward as node count increases.
+        /// </summary>
         public float RadiusScaleExponent { get; set; } = 0.5f;
+        
+        /// <summary>
+        /// Minimum radius scale factor to prevent the ring from collapsing too much.
+        /// </summary>
         public float RadiusMinScale { get; set; } = 0.4f;
+        
+        /// <summary>
+        /// Maximum radius scale factor to prevent the ring from expanding too much.
+        /// </summary>
         public float RadiusMaxScale { get; set; } = 1.0f;
 
-        // --- NodeSize-derived effective sizes (wall, walkway, pointer) ---
-        // Factors to compute effective world-space sizes from NodeSize
-        public float WallThicknessNodeFactor { get; set; } = 2.5f;    // wall thickness = NodeSize * factor
-        public float WalkwayThicknessNodeFactor { get; set; } = 1.5f; // walkway thickness = NodeSize * factor
-        public float PointerSizeNodeFactor { get; set; } = 1.0f;      // pointer size = NodeSize * factor (kept for compatibility)
+        #endregion
 
-        // Minimum effective sizes (world units) to avoid disappearing geometry
+        #region NodeSize-Derived Effective Sizes
+        
+        /// <summary>
+        /// Factor to compute effective wall thickness from NodeSize (wall thickness = NodeSize * factor).
+        /// </summary>
+        public float WallThicknessNodeFactor { get; set; } = 2.5f;
+        
+        /// <summary>
+        /// Factor to compute effective walkway thickness from NodeSize (walkway thickness = NodeSize * factor).
+        /// </summary>
+        public float WalkwayThicknessNodeFactor { get; set; } = 1.5f;
+        
+        /// <summary>
+        /// Factor to compute effective pointer size from NodeSize (kept for compatibility).
+        /// </summary>
+        public float PointerSizeNodeFactor { get; set; } = 1.0f;
+
+        /// <summary>
+        /// Minimum effective wall thickness in world units to avoid disappearing geometry.
+        /// </summary>
         public float MinEffectiveWallThickness { get; set; } = 0.5f;
+        
+        /// <summary>
+        /// Minimum effective walkway thickness in world units to avoid disappearing geometry.
+        /// </summary>
         public float MinEffectiveWalkwayThickness { get; set; } = 0.5f;
+        
+        /// <summary>
+        /// Minimum effective pointer size in world units to avoid disappearing geometry.
+        /// </summary>
         public float MinEffectivePointerSize { get; set; } = 0.5f;
 
         /// <summary>
-        /// Effective wall thickness (world units) derived from NodeSize and factor.
-        /// This is used by the renderer as the authoritative wall thickness before applying sizeScale.
+        /// Gets the effective wall thickness (world units) derived from NodeSize and factor.
+        /// This is the authoritative wall thickness used by the renderer before applying size scale.
         /// </summary>
         public float EffectiveWallThickness => MathF.Max(MinEffectiveWallThickness, WallThicknessNodeFactor * NodeSize);
 
         /// <summary>
-        /// Effective walkway thickness (world units) derived from NodeSize and factor.
+        /// Gets the effective walkway thickness (world units) derived from NodeSize and factor.
         /// </summary>
         public float EffectiveWalkwayThickness => MathF.Max(MinEffectiveWalkwayThickness, WalkwayThicknessNodeFactor * NodeSize);
 
         /// <summary>
-        /// Effective pointer (librarian/head) size (world units) derived from effective walkway thickness.
-        /// When PointerSizeAuto is true this returns ~50% of the effective walkway thickness (modified by PointerSizeNodeFactor).
-        /// Setting explicit PointerSize disables auto.
+        /// Gets the effective pointer/librarian/head size (world units).
+        /// When PointerSizeAuto is true, returns approximately 50% of the effective walkway thickness (modified by PointerSizeNodeFactor).
+        /// Setting explicit PointerSize disables automatic sizing.
         /// </summary>
         public float EffectivePointerSize => MathF.Max(MinEffectivePointerSize, EffectiveWalkwayThickness * 0.5f * PointerSizeNodeFactor);
 
-        // If true (default) PointerSize is derived from walkway thickness. If false, uses explicit value set via setter.
+        #endregion
+
+        #region Pointer Configuration
+        
+        /// <summary>
+        /// Gets or sets whether pointer size is automatically derived from walkway thickness.
+        /// When true (default), PointerSize is computed automatically. When false, uses explicitly set value.
+        /// </summary>
         public bool PointerSizeAuto { get; set; } = true;
 
-        // Anchor tuning: fraction (0..1) of walkway thickness where the pointer should be centered (0 = inner edge, 1 = outer edge)
-        // Use this to fine-tune pointer placement without changing layout. Default 0.5 centers the pointer in the walkway.
+        /// <summary>
+        /// Fraction (0 to 1) of walkway thickness where the pointer should be centered.
+        /// 0 = inner edge, 1 = outer edge. Default 0.5 centers the pointer in the walkway.
+        /// Use this to fine-tune pointer placement without changing layout.
+        /// </summary>
         public float PointerAnchorFactor { get; set; } = 0.5f;
-        // Small additional fractional offset applied to PointerAnchorFactor. Interpreted as fraction of walkway thickness.
-        // Positive moves pointer outward toward outer edge. Final anchor is clamped to [0,1].
+        
+        /// <summary>
+        /// Small additional fractional offset applied to PointerAnchorFactor.
+        /// Interpreted as fraction of walkway thickness. Positive moves pointer outward toward outer edge.
+        /// Final anchor is clamped to [0,1].
+        /// </summary>
         public float PointerAnchorOffsetFraction { get; set; } = 0f;
 
         /// <summary>
-        /// Size of pointer/head visuals in world units.
-        /// When PointerSizeAuto is true this returns a value derived from effective walkway thickness (50% by default).
+        /// Gets or sets the size of pointer/head visuals in world units.
+        /// When PointerSizeAuto is true, returns a value derived from effective walkway thickness (50% by default).
         /// Setting this property disables PointerSizeAuto and uses the explicit size.
         /// </summary>
         public float PointerSize
@@ -134,50 +319,86 @@ namespace LibraryOFBabel.Visualization
             {
                 if (Math.Abs(value - pointerSize) < float.Epsilon) return;
                 pointerSize = Math.Max(0f, value);
-                // explicit set => disable automatic derivation
-                PointerSizeAuto = false;
+                PointerSizeAuto = false; // Explicit set disables automatic derivation
                 Recalculate();
             }
         }
 
-        // Anchor radius for the pointer: computed from walkway inner radius plus a fractional inset into the walkway
-        // (PointerAnchorFactor + PointerAnchorOffsetFraction). The combined factor is clamped to 0..1 so the anchor
-        // always stays inside the walkway band.
+        /// <summary>
+        /// Gets the anchor radius for the pointer, computed from walkway inner radius plus a fractional inset.
+        /// The combined factor (PointerAnchorFactor + PointerAnchorOffsetFraction) is clamped to [0,1]
+        /// so the anchor always stays inside the walkway band.
+        /// </summary>
         public float PointerAnchorRadius
         {
             get
             {
+                /// <summary>
+                /// Combined anchor factor clamped to valid range.
+                /// </summary>
                 float f = Math.Clamp(PointerAnchorFactor + PointerAnchorOffsetFraction, 0f, 1f);
+                
                 // Use WalkwayThickness (geometry) rather than EffectiveWalkwayThickness (visual stroke)
                 // so the anchor follows the actual walkway center regardless of stroke scaling.
                 return WalkwayInnerRadius + (WalkwayThickness * f);
             }
         }
 
-        // cached derived values
+        #endregion
+
+        #region Cached Derived Values
+        
+        /// <summary>
+        /// Cached outer radius of the walkway (inner + thickness).
+        /// </summary>
         private float walkwayOuterRadius;
+        
+        /// <summary>
+        /// Cached radius at which node centers are placed.
+        /// </summary>
         private float nodeRingRadius;
+        
+        /// <summary>
+        /// Cached total radius required for the entire layout.
+        /// </summary>
         private float totalRadius;
 
+        #endregion
+
+        #region Scaling Methods
 
         /// <summary>
-        /// Compute a multiplicative scale (0..1+) to shrink visuals as NodeCount increases.
-        /// Use in the renderer to scale node sizes, stroke widths, pointer, glow, text etc.
+        /// Computes a multiplicative scale (0 to 1+) to shrink visuals as NodeCount increases.
+        /// Used in the renderer to scale node sizes, stroke widths, pointer, glow, text, etc.
+        /// Formula: scale = (ReferenceNodeCount / NodeCount)^Exponent, clamped to [Min, Max].
         /// </summary>
+        /// <returns>Density scale factor to apply to visual elements.</returns>
         public float GetDensityScale()
         {
-            // protect divide-by-zero
+            /// <summary>
+            /// Safe node count to protect against divide-by-zero.
+            /// </summary>
             int nc = Math.Max(1, NodeCount);
+            
+            /// <summary>
+            /// Safe reference node count.
+            /// </summary>
             float refN = Math.Max(1f, DensityReferenceNodeCount);
+            
+            /// <summary>
+            /// Raw scale computed from power formula.
+            /// </summary>
             float raw = MathF.Pow(refN / (float)nc, DensityScaleExponent);
-            // clamp to configured bounds
+            
             return Math.Clamp(raw, DensityMinScale, DensityMaxScale);
         }
 
         /// <summary>
-        /// Compute a multiplicative scale applied to radii/positions as NodeCount increases.
-        /// Separate from GetDensityScale which controls visual sizes.
+        /// Computes a multiplicative scale applied to radii/positions as NodeCount increases.
+        /// Separate from GetDensityScale which controls visual sizes. This affects layout geometry.
+        /// Formula: scale = (ReferenceNodeCount / NodeCount)^Exponent, clamped to [Min, Max].
         /// </summary>
+        /// <returns>Radius scale factor to apply to layout positions.</returns>
         public float GetRadiusScale()
         {
             int nc = Math.Max(1, NodeCount);
@@ -186,13 +407,26 @@ namespace LibraryOFBabel.Visualization
             return Math.Clamp(raw, RadiusMinScale, RadiusMaxScale);
         }
 
+        #endregion
+
+        #region Constructor
+
+        /// <summary>
+        /// Initializes a new instance of RadialConfig with default values.
+        /// Automatically calculates derived values.
+        /// </summary>
         public RadialConfig()
         {
             Recalculate();
         }
 
+        #endregion
+
+        #region Public Properties with Setters
+
         /// <summary>
-        /// Number of nodes around the ring.
+        /// Gets or sets the number of nodes around the ring.
+        /// Triggers recalculation when changed.
         /// </summary>
         public int NodeCount
         {
@@ -206,8 +440,8 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Global viewport scale applied to all world distances when rendering.
-        /// When AutoFitToViewport is enabled the renderer may override this per-frame to best-fit the canvas.
+        /// Gets or sets the global viewport scale applied to all world distances when rendering.
+        /// When AutoFitToViewport is enabled, the renderer may override this per-frame to best-fit the canvas.
         /// </summary>
         public float ViewportScale
         {
@@ -221,7 +455,8 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Inner radius of the walkway (distance from center to inner edge of walkway) in world units.
+        /// Gets or sets the inner radius of the walkway (distance from center to inner edge) in world units.
+        /// Triggers recalculation when changed.
         /// </summary>
         public float WalkwayInnerRadius
         {
@@ -235,7 +470,8 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Thickness of the walkway ring in world units.
+        /// Gets or sets the thickness of the walkway ring in world units.
+        /// Triggers recalculation when changed.
         /// </summary>
         public float WalkwayThickness
         {
@@ -249,7 +485,8 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Radial gap from the walkway outer edge to the center of nodes.
+        /// Gets or sets the radial gap from the walkway outer edge to the center of nodes.
+        /// Triggers recalculation when changed.
         /// </summary>
         public float NodeDistanceFromWalkway
         {
@@ -263,8 +500,9 @@ namespace LibraryOFBabel.Visualization
         }
 
         /// <summary>
-        /// Visual node radius (from center to vertex) in world units.
-        /// When AutoScaleNodeSize is enabled this value is computed automatically.
+        /// Gets or sets the visual node radius (from center to vertex) in world units.
+        /// When AutoScaleNodeSize is enabled, this value is computed automatically.
+        /// Setting this property manually disables autoscaling to respect explicit intent.
         /// </summary>
         public float NodeSize
         {
@@ -273,14 +511,14 @@ namespace LibraryOFBabel.Visualization
             {
                 if (Math.Abs(value - nodeSize) < float.Epsilon) return;
                 nodeSize = Math.Max(0f, value);
-                // if user manually sets NodeSize we disable autoscaling to respect explicit intent
-                AutoScaleNodeSize = false;
+                AutoScaleNodeSize = false; // Disable autoscaling when user sets explicit value
                 Recalculate();
             }
         }
 
         /// <summary>
-        /// Thickness of the wall drawn between nodes in world units.
+        /// Gets or sets the thickness of the wall drawn between nodes in world units.
+        /// Triggers recalculation when changed.
         /// </summary>
         public float WallThickness
         {
@@ -293,68 +531,96 @@ namespace LibraryOFBabel.Visualization
             }
         }
 
-        // --- Derived helper properties ---
+        #endregion
+
+        #region Derived Helper Properties
 
         /// <summary>
-        /// Outer radius of the walkway (inner + thickness).
+        /// Gets the outer radius of the walkway (inner + thickness).
         /// Updated automatically when inputs change.
         /// </summary>
         public float WalkwayOuterRadius => walkwayOuterRadius;
 
         /// <summary>
-        /// Radius at which node centers are placed (walkway outer + offset + node size).
+        /// Gets the radius at which node centers are placed (walkway outer + offset + node size).
+        /// Updated automatically when inputs change.
         /// </summary>
         public float NodeRingRadius => nodeRingRadius;
 
         /// <summary>
-        /// Total radius required for the layout including walls and pointer.
+        /// Gets the total radius required for the layout including walls and pointer.
+        /// Updated automatically when inputs change.
         /// </summary>
         public float TotalRadius => totalRadius;
 
+        #endregion
+
+        #region Recalculation Logic
+
         /// <summary>
-        /// Force recalculation of derived values (public API for bulk updates if needed).
-        /// NodeSize will be auto-scaled based on NodeCount and ring radius when AutoScaleNodeSize is true.
+        /// Forces recalculation of all derived values.
+        /// Called automatically when any input parameter changes.
+        /// When AutoScaleNodeSize is true, iteratively computes NodeSize to fit nodes around the ring.
+        /// Uses convergence algorithm to avoid circular dependencies between NodeSize and NodeRingRadius.
         /// </summary>
         public void Recalculate()
         {
-            // compute derived values ensuring non-negative and stable results
+            // Compute basic derived values
             walkwayOuterRadius = WalkwayInnerRadius + WalkwayThickness;
             if (walkwayOuterRadius < 0f) walkwayOuterRadius = 0f;
 
-            // compute node border stroke width (centered on hexagon edges) up-front so autoscaling uses same geometry
+            /// <summary>
+            /// Node border stroke width (centered on hexagon edges), computed for consistent geometry.
+            /// </summary>
             float nodeBorderWidth = Math.Max(NodeBorderMinWidth, WallThickness * NodeBorderWidthFactor);
+            
+            /// <summary>
+            /// Half of the border width for positioning calculations.
+            /// </summary>
             float borderHalf = nodeBorderWidth * 0.5f;
-            // apothem factor for hexagon
-            const float hexApothemFactor = 0.8660254037844386f; // cos(30deg) = sqrt(3)/2
+            
+            /// <summary>
+            /// Apothem factor for regular hexagon (cos(30°) = sqrt(3)/2).
+            /// </summary>
+            const float hexApothemFactor = 0.8660254037844386f;
 
-            // When autoscaling NodeSize we must avoid a circular dependency between NodeSize and NodeRingRadius.
-            // We iteratively converge: start from a reasonable guess and recompute until stable.
+            // AutoScale NodeSize using iterative convergence to avoid circular dependency
             if (AutoScaleNodeSize)
             {
-                // Use an iterative approach: start from the current backing value and converge.
+                /// <summary>
+                /// Current size estimate for convergence iteration.
+                /// </summary>
                 float size = MathF.Min(MaxNodeSize, MathF.Max(MinNodeSize, nodeSize));
+                
+                /// <summary>
+                /// Maximum iterations for convergence.
+                /// </summary>
                 const int maxIter = 20;
+                
+                /// <summary>
+                /// Convergence epsilon threshold.
+                /// </summary>
                 const float eps = 0.01f;
 
                 for (int i = 0; i < maxIter; i++)
                 {
-                    // compute apothem for current size guess
+                    // Compute apothem for current size guess
                     float ap = size * hexApothemFactor;
 
-                    // compute ring radius based on current size guess using apothem minus half-border
+                    // Compute ring radius based on current size guess
                     float r = walkwayOuterRadius + NodeDistanceFromWalkway + (ap - borderHalf);
                     if (r < 0f) r = 0f;
 
-                    // available arc length per node
+                    // Available arc length per node
                     float arc = 2f * MathF.PI * r / Math.Max(1, nodeCount);
 
-                    // Compute maximum fitting node radius from arc length to avoid impossible density.
-                    // Apply a small padding factor (0.9) to avoid touching.
+                    // Maximum fitting node radius from arc length (with 0.9 padding to avoid touching)
                     float maxFittingRadius = (arc * 0.5f) * 0.9f;
 
-                    // desired size: try to use as much space as possible but respect global min/max
+                    // Desired size: use as much space as possible but respect min/max bounds
                     float desiredSize = MathF.Min(MaxNodeSize, MathF.Max(MinNodeSize, maxFittingRadius));
 
+                    // Check for convergence
                     if (Math.Abs(desiredSize - size) < eps)
                     {
                         size = desiredSize;
@@ -364,29 +630,46 @@ namespace LibraryOFBabel.Visualization
                     size = desiredSize;
                 }
 
-                // update backing field directly (avoid NodeSize setter which would disable autoscale)
+                // Update backing field directly to avoid triggering setter that disables autoscale
                 nodeSize = size;
             }
 
-            // compute node ring radius and total radius
-            // apothem (distance from center to flat side) for a regular hexagon based on nodeSize (vertex radius)
+            // Compute final node ring radius and total radius
+            
+            /// <summary>
+            /// Apothem (distance from center to flat side) for the final node size.
+            /// </summary>
             float apothem = nodeSize * hexApothemFactor;
 
-            // place node centers so that hexagon fill + inner border edge touches walkway outer.
-            // inner edge of border is at (apothem - borderHalf) from node center.
+            // Place node centers so hexagon fill + inner border edge touches walkway outer
             nodeRingRadius = walkwayOuterRadius + NodeDistanceFromWalkway + (apothem - borderHalf);
             if (nodeRingRadius < 0f) nodeRingRadius = 0f;
 
+            /// <summary>
+            /// Outer edge of the wall ring.
+            /// </summary>
             float wallOuter = walkwayOuterRadius + WallThickness;
+            
+            /// <summary>
+            /// Outer edge of the node ring (node centers + node size).
+            /// </summary>
             float nodesOuter = nodeRingRadius + nodeSize;
 
-            // pointer anchored to center of walkway (walkway inner + half of effective walkway thickness)
+            /// <summary>
+            /// Pointer anchor position (center of walkway band).
+            /// </summary>
             float pointerAnchor = WalkwayInnerRadius + (EffectiveWalkwayThickness * 0.5f);
+            
+            /// <summary>
+            /// Outer edge of the pointer (anchor + half pointer size).
+            /// </summary>
             float pointerOuter = pointerAnchor + PointerSize * 0.5f;
 
+            // Total radius is the maximum extent of all elements
             totalRadius = MathF.Max(wallOuter, MathF.Max(nodesOuter, pointerOuter));
             if (totalRadius < 0f) totalRadius = 0f;
         }
 
+        #endregion
     }
 }
